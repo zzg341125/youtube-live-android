@@ -1,0 +1,1594 @@
+package com.codex.youtubelive.ui
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.DownloadManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.Bitmap
+import android.net.Uri
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Toast
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import com.codex.youtubelive.BUNDLED_CHANNELS
+import com.codex.youtubelive.BuildConfig
+import com.codex.youtubelive.LiveChannel
+import com.codex.youtubelive.SavedChannelStore
+import com.codex.youtubelive.UpdateCheckResult
+import com.codex.youtubelive.UpdateInfo
+import com.codex.youtubelive.UpdateManager
+import com.codex.youtubelive.WebFullscreenHost
+import com.codex.youtubelive.YOUTUBE_HOME_URL
+import com.codex.youtubelive.cleanChannelName
+import com.codex.youtubelive.cleanYoutubeTitle
+import com.codex.youtubelive.findMatchingChannel
+import com.codex.youtubelive.isYoutubeHomePage
+import com.codex.youtubelive.isYoutubePlaybackPage
+import com.codex.youtubelive.playbackUrl
+import com.codex.youtubelive.resolveSavableChannelUrl
+import org.json.JSONObject
+import org.json.JSONTokener
+import kotlinx.coroutines.launch
+
+private data class CapturedPage(
+    val url: String,
+    val canonicalUrl: String,
+    val channelUrl: String,
+    val channelTitle: String,
+    val title: String
+)
+
+private data class ChannelDraft(
+    val url: String,
+    val name: String,
+    val groupName: String
+)
+
+@Composable
+fun YoutubeLiveApp() {
+    val context = LocalContext.current
+    val webFullscreenHost = remember(context) {
+        WebFullscreenHost(context as Activity)
+    }
+    val channelStore = remember(context) { SavedChannelStore(context) }
+    var savedChannels by remember { mutableStateOf(channelStore.load()) }
+    var hiddenBundledIds by remember { mutableStateOf(channelStore.loadHiddenBundledIds()) }
+    val visibleBundledChannels = remember(hiddenBundledIds) {
+        BUNDLED_CHANNELS.filterNot { it.id in hiddenBundledIds }
+    }
+    val allChannels = remember(savedChannels, visibleBundledChannels) {
+        savedChannels + visibleBundledChannels
+    }
+    var selectedChannelId by rememberSaveable {
+        mutableStateOf(allChannels.firstOrNull()?.id.orEmpty())
+    }
+    var showingHome by rememberSaveable { mutableStateOf(false) }
+    var loadTargetToken by rememberSaveable { mutableIntStateOf(0) }
+    var reloadToken by rememberSaveable { mutableIntStateOf(0) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var canGoBack by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(true) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+    var channelDraft by remember { mutableStateOf<ChannelDraft?>(null) }
+    val coroutineScope = rememberCoroutineScope()
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
+    var updateError by remember { mutableStateOf<String?>(null) }
+    var pendingDownloadId by remember { mutableStateOf<Long?>(null) }
+    var pendingUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
+    val selectedChannel = allChannels.firstOrNull { it.id == selectedChannelId }
+    val targetUrl = if (showingHome || selectedChannel == null) {
+        YOUTUBE_HOME_URL
+    } else {
+        playbackUrl(selectedChannel.url)
+    }
+    DisposableEffect(webFullscreenHost) {
+        onDispose { webFullscreenHost.dispose() }
+    }
+
+    BackHandler(enabled = webFullscreenHost.isActive) { webFullscreenHost.hide() }
+    BackHandler(
+        enabled = canGoBack && !webFullscreenHost.isActive
+    ) {
+        webViewRef?.goBack()
+    }
+
+    val openHome: () -> Unit = {
+        showingHome = true
+        loadTargetToken += 1
+    }
+    val selectChannel: (LiveChannel) -> Unit = { channel ->
+        selectedChannelId = channel.id
+        showingHome = false
+        loadTargetToken += 1
+    }
+    val refresh: () -> Unit = { reloadToken += 1 }
+    val retryTarget: () -> Unit = {
+        loadError = null
+        loadTargetToken += 1
+    }
+    val captureCurrentChannel: () -> Unit = capture@{
+        if (loading) {
+            Toast.makeText(
+                context,
+                "页面正在加载，请等待直播页面打开后再添加",
+                Toast.LENGTH_SHORT
+            ).show()
+            return@capture
+        }
+        val webView = webViewRef
+        if (webView == null || webView.url.isNullOrBlank()) {
+            Toast.makeText(context, "页面还没有准备好", Toast.LENGTH_SHORT).show()
+        } else {
+            webView.evaluateJavascript(CAPTURE_PAGE_SCRIPT) { rawResult ->
+                val captured = parseCapturedPage(rawResult)
+                val currentUrl = captured?.url?.ifBlank { webView.url.orEmpty() }
+                    ?: webView.url.orEmpty()
+                val savableUrl = resolveSavableChannelUrl(
+                    currentUrl = currentUrl,
+                    canonicalUrl = captured?.canonicalUrl,
+                    pageChannelUrl = captured?.channelUrl
+                )
+                if (savableUrl == null) {
+                    Toast.makeText(
+                        context,
+                        "请先打开一个直播视频或频道页面，再点添加",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } else {
+                    val existing = savedChannels.firstOrNull { it.url == savableUrl }
+                    channelDraft = ChannelDraft(
+                        url = savableUrl,
+                        name = existing?.name
+                            ?: cleanChannelName(captured?.channelTitle.orEmpty())
+                                .ifBlank {
+                                    cleanYoutubeTitle(captured?.title.orEmpty())
+                                },
+                        groupName = existing?.groupName ?: "我的频道"
+                    )
+                }
+            }
+        }
+    }
+    val removeChannel: (LiveChannel) -> Unit = { channel ->
+        val isSavedChannel = savedChannels.any { it.id == channel.id }
+        val updatedSaved = if (isSavedChannel) {
+            savedChannels.filterNot { it.id == channel.id }
+        } else {
+            savedChannels
+        }
+        val updatedHidden = if (isSavedChannel) {
+            hiddenBundledIds
+        } else {
+            hiddenBundledIds + channel.id
+        }
+        savedChannels = updatedSaved
+        hiddenBundledIds = updatedHidden
+        if (isSavedChannel) {
+            channelStore.save(updatedSaved)
+        } else {
+            channelStore.saveHiddenBundledIds(updatedHidden)
+        }
+        if (!showingHome && selectedChannelId == channel.id) {
+            val next = updatedSaved + BUNDLED_CHANNELS.filterNot { it.id in updatedHidden }
+            val nextChannel = next.firstOrNull()
+            if (nextChannel != null) {
+                selectedChannelId = nextChannel.id
+                showingHome = false
+            } else {
+                selectedChannelId = ""
+                showingHome = true
+            }
+            loadTargetToken += 1
+        }
+        Toast.makeText(context, "已从播放列表移除", Toast.LENGTH_SHORT).show()
+    }
+    val restoreBundledChannels: () -> Unit = {
+        hiddenBundledIds = emptySet()
+        channelStore.saveHiddenBundledIds(emptySet())
+        Toast.makeText(context, "已恢复内置频道", Toast.LENGTH_SHORT).show()
+    }
+    val checkForUpdates: (Boolean) -> Unit = check@{ silent ->
+        if (checkingUpdate) return@check
+        checkingUpdate = true
+        coroutineScope.launch {
+            val result = UpdateManager.checkForUpdate(BuildConfig.VERSION_NAME)
+            checkingUpdate = false
+            when (result) {
+                is UpdateCheckResult.Available -> availableUpdate = result.info
+                UpdateCheckResult.UpToDate -> {
+                    if (!silent) {
+                        Toast.makeText(
+                            context,
+                            "当前已是最新版本 v${BuildConfig.VERSION_NAME}",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+
+                UpdateCheckResult.NoRelease -> {
+                    if (!silent) {
+                        Toast.makeText(context, "GitHub 上暂无已发布版本", Toast.LENGTH_SHORT)
+                            .show()
+                    }
+                }
+
+                is UpdateCheckResult.Failed -> {
+                    if (!silent) updateError = result.message
+                }
+            }
+        }
+    }
+    val startUpdateDownload: (UpdateInfo) -> Unit = { info ->
+        if (!UpdateManager.canRequestPackageInstall(context)) {
+            val opened = UpdateManager.openInstallPermissionSettings(context)
+            updateError = if (opened) {
+                "请允许本应用安装未知应用，返回后再次点击“检查更新”。"
+            } else {
+                "无法打开“安装未知应用”权限页面。"
+            }
+        } else {
+            val downloadId = UpdateManager.startDownload(context, info)
+            if (downloadId == null) {
+                updateError = "无法启动更新包下载"
+            } else {
+                pendingDownloadId = downloadId
+                pendingUpdate = info
+                availableUpdate = null
+                Toast.makeText(
+                    context,
+                    "开始下载更新，完成后会自动打开安装界面",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        checkForUpdates(true)
+    }
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(receiverContext: Context?, intent: Intent?) {
+                if (intent?.action != DownloadManager.ACTION_DOWNLOAD_COMPLETE) return
+                val downloadId = intent.getLongExtra(
+                    DownloadManager.EXTRA_DOWNLOAD_ID,
+                    -1L
+                )
+                if (pendingDownloadId == null || downloadId != pendingDownloadId) return
+                val info = pendingUpdate
+                pendingDownloadId = null
+                pendingUpdate = null
+                val status = UpdateManager.queryDownloadStatus(context, downloadId)
+                when {
+                    status == DownloadManager.STATUS_SUCCESSFUL && info != null -> {
+                        if (!UpdateManager.canRequestPackageInstall(context)) {
+                            UpdateManager.openInstallPermissionSettings(context)
+                            updateError = "更新已下载，请允许安装未知应用后重新检查更新。"
+                        } else if (!UpdateManager.installDownloadedApk(context, info)) {
+                            updateError = "更新已下载，但无法打开系统安装界面。"
+                        }
+                    }
+
+                    status == DownloadManager.STATUS_FAILED -> {
+                        updateError = "更新包下载失败，请重试。"
+                    }
+                }
+            }
+        }
+        ContextCompat.registerReceiver(
+            context,
+            receiver,
+            IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
+            ContextCompat.RECEIVER_EXPORTED
+        )
+        onDispose {
+            runCatching { context.unregisterReceiver(receiver) }
+        }
+    }
+    val handlePageNavigation: (String?) -> Unit = { rawUrl ->
+        if (!rawUrl.isNullOrBlank()) {
+            val matchedChannel = findMatchingChannel(rawUrl, allChannels)
+            if (matchedChannel != null) {
+                selectedChannelId = matchedChannel.id
+                showingHome = false
+            } else if (isYoutubeHomePage(rawUrl)) {
+                showingHome = true
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(PageBackground)
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+    ) {
+        AppTopBar(
+            showingHome = showingHome,
+            onHome = openHome,
+            onRefresh = refresh,
+            onAddChannel = captureCurrentChannel
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+        ) {
+            LiveContent(
+                targetUrl = targetUrl,
+                loadTargetToken = loadTargetToken,
+                reloadToken = reloadToken,
+                selectedChannelId = selectedChannelId,
+                showingHome = showingHome,
+                loading = loading,
+                loadError = loadError,
+                webFullscreenHost = webFullscreenHost,
+                channels = allChannels,
+                savedChannels = savedChannels,
+                hiddenBundledCount = hiddenBundledIds.size,
+                checkingUpdate = checkingUpdate,
+                onSelectChannel = selectChannel,
+                onRemoveChannel = removeChannel,
+                onRestoreBundledChannels = restoreBundledChannels,
+                onCheckUpdate = { checkForUpdates(false) },
+                onHome = openHome,
+                onRetry = retryTarget,
+                onWebViewReady = { webViewRef = it },
+                onCanGoBackChange = { canGoBack = it },
+                onLoadingChange = { loading = it },
+                onErrorChange = { loadError = it },
+                onPageNavigated = handlePageNavigation
+            )
+        }
+    }
+
+    val draft = channelDraft
+    if (draft != null) {
+        AddChannelDialog(
+            draft = draft,
+            onDismiss = { channelDraft = null },
+            onSave = { name, groupName ->
+                val normalizedName = name.trim().take(100)
+                    .ifBlank { "我的 YouTube 频道" }
+                val normalizedGroup = groupName.trim().take(40)
+                    .ifBlank { "我的频道" }
+                val updated = savedChannels.toMutableList()
+                val existingIndex = updated.indexOfFirst { it.url == draft.url }
+                val saved = if (existingIndex >= 0) {
+                    updated[existingIndex].copy(
+                        name = normalizedName,
+                        groupName = normalizedGroup
+                    )
+                } else {
+                    LiveChannel(
+                        id = "saved-${System.currentTimeMillis()}",
+                        name = normalizedName,
+                        groupName = normalizedGroup,
+                        url = draft.url
+                    )
+                }
+                if (existingIndex >= 0) {
+                    updated[existingIndex] = saved
+                } else {
+                    updated.add(0, saved)
+                }
+                savedChannels = updated
+                channelStore.save(updated)
+                channelDraft = null
+                Toast.makeText(
+                    context,
+                    "已添加到播放列表，下次可直接点击播放",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        )
+    }
+
+    val update = availableUpdate
+    if (update != null) {
+        UpdateAvailableDialog(
+            info = update,
+            currentVersion = BuildConfig.VERSION_NAME,
+            onDismiss = { availableUpdate = null },
+            onInstall = { startUpdateDownload(update) }
+        )
+    }
+
+    val errorMessage = updateError
+    if (errorMessage != null) {
+        UpdateErrorDialog(
+            message = errorMessage,
+            onDismiss = { updateError = null },
+            onRetry = {
+                updateError = null
+                checkForUpdates(false)
+            }
+        )
+    }
+}
+
+@Composable
+private fun AppTopBar(
+    showingHome: Boolean,
+    onHome: () -> Unit,
+    onRefresh: () -> Unit,
+    onAddChannel: () -> Unit
+) {
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(PanelBackground)
+    ) {
+        val compact = maxWidth < 700.dp
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = if (compact) 14.dp else 22.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "YouTube 直播",
+                    color = Ink,
+                    fontSize = if (compact) 19.sp else 24.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1
+                )
+                if (!compact) {
+                    Text(
+                        text = "OFFICIAL YOUTUBE LIVE",
+                        color = YoutubeRed,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.4.sp
+                    )
+                }
+            }
+            FocusButton(
+                text = if (compact) "首页" else "YouTube 首页",
+                onClick = onHome,
+                selected = showingHome
+            )
+            Spacer(Modifier.width(8.dp))
+            FocusButton(text = "刷新", onClick = onRefresh)
+            Spacer(Modifier.width(8.dp))
+            FocusButton(
+                text = if (compact) "添加" else "添加当前频道",
+                onClick = onAddChannel,
+                primary = true
+            )
+        }
+    }
+}
+
+@Composable
+private fun LiveContent(
+    targetUrl: String,
+    loadTargetToken: Int,
+    reloadToken: Int,
+    selectedChannelId: String,
+    showingHome: Boolean,
+    loading: Boolean,
+    loadError: String?,
+    webFullscreenHost: WebFullscreenHost,
+    channels: List<LiveChannel>,
+    savedChannels: List<LiveChannel>,
+    hiddenBundledCount: Int,
+    checkingUpdate: Boolean,
+    onSelectChannel: (LiveChannel) -> Unit,
+    onRemoveChannel: (LiveChannel) -> Unit,
+    onRestoreBundledChannels: () -> Unit,
+    onCheckUpdate: () -> Unit,
+    onHome: () -> Unit,
+    onRetry: () -> Unit,
+    onWebViewReady: (WebView?) -> Unit,
+    onCanGoBackChange: (Boolean) -> Unit,
+    onLoadingChange: (Boolean) -> Unit,
+    onErrorChange: (String?) -> Unit,
+    onPageNavigated: (String?) -> Unit
+) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val landscapePhone = maxWidth > maxHeight && maxHeight < 520.dp
+        val wide = maxWidth >= 760.dp || landscapePhone
+        val sidebarWidth = when {
+            maxWidth >= 1000.dp -> 370.dp
+            maxWidth >= 760.dp -> 310.dp
+            else -> (maxWidth * 0.4f).coerceIn(210.dp, 300.dp)
+        }
+        val narrowPlayerHeight = maxWidth * 9f / 16f
+        val playerModifier = when {
+            wide -> Modifier
+                .fillMaxSize()
+                .padding(end = sidebarWidth)
+
+            else -> Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .align(Alignment.TopStart)
+        }
+
+        // 始终位于同一调用位置，切换横竖屏时不会销毁并重新创建 WebView。
+        PlayerSurface(
+            targetUrl = targetUrl,
+            loadTargetToken = loadTargetToken,
+            reloadToken = reloadToken,
+            loading = loading,
+            error = loadError,
+            webFullscreenHost = webFullscreenHost,
+            onRetry = onRetry,
+            onWebViewReady = onWebViewReady,
+            onCanGoBackChange = onCanGoBackChange,
+            onLoadingChange = onLoadingChange,
+            onErrorChange = onErrorChange,
+            onPageNavigated = onPageNavigated,
+            modifier = playerModifier
+        )
+
+        if (wide) {
+            ChannelSidebar(
+                channels = channels,
+                savedChannels = savedChannels,
+                hiddenBundledCount = hiddenBundledCount,
+                checkingUpdate = checkingUpdate,
+                selectedChannelId = selectedChannelId,
+                showingHome = showingHome,
+                onSelectChannel = onSelectChannel,
+                onRemoveChannel = onRemoveChannel,
+                onRestoreBundledChannels = onRestoreBundledChannels,
+                onCheckUpdate = onCheckUpdate,
+                onHome = onHome,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .width(sidebarWidth)
+                    .fillMaxHeight()
+            )
+        } else {
+            ChannelSidebar(
+                channels = channels,
+                savedChannels = savedChannels,
+                hiddenBundledCount = hiddenBundledCount,
+                checkingUpdate = checkingUpdate,
+                selectedChannelId = selectedChannelId,
+                showingHome = showingHome,
+                onSelectChannel = onSelectChannel,
+                onRemoveChannel = onRemoveChannel,
+                onRestoreBundledChannels = onRestoreBundledChannels,
+                onCheckUpdate = onCheckUpdate,
+                onHome = onHome,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxSize()
+                    .padding(top = narrowPlayerHeight)
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlayerSurface(
+    targetUrl: String,
+    loadTargetToken: Int,
+    reloadToken: Int,
+    loading: Boolean,
+    error: String?,
+    webFullscreenHost: WebFullscreenHost,
+    onRetry: () -> Unit,
+    onWebViewReady: (WebView?) -> Unit,
+    onCanGoBackChange: (Boolean) -> Unit,
+    onLoadingChange: (Boolean) -> Unit,
+    onErrorChange: (String?) -> Unit,
+    onPageNavigated: (String?) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier.background(Color.Black)
+    ) {
+        SiteWebView(
+            targetUrl = targetUrl,
+            loadTargetToken = loadTargetToken,
+            reloadToken = reloadToken,
+            webFullscreenHost = webFullscreenHost,
+            onWebViewReady = onWebViewReady,
+            onCanGoBackChange = onCanGoBackChange,
+            onLoadingChange = onLoadingChange,
+            onErrorChange = onErrorChange,
+            onPageNavigated = onPageNavigated,
+            modifier = Modifier.fillMaxSize()
+        )
+
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (loading && error == null) {
+                CircularProgressIndicator(
+                    color = YoutubeRed,
+                    modifier = Modifier.align(Alignment.Center)
+                )
+            }
+
+            if (error != null) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.Black.copy(alpha = 0.86f))
+                        .padding(18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = error,
+                        color = Danger,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    FocusButton(
+                        text = "重试",
+                        onClick = onRetry,
+                        primary = true
+                    )
+                }
+            }
+        }
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun SiteWebView(
+    targetUrl: String,
+    loadTargetToken: Int,
+    reloadToken: Int,
+    webFullscreenHost: WebFullscreenHost,
+    onWebViewReady: (WebView?) -> Unit,
+    onCanGoBackChange: (Boolean) -> Unit,
+    onLoadingChange: (Boolean) -> Unit,
+    onErrorChange: (String?) -> Unit,
+    onPageNavigated: (String?) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val currentOnReady by rememberUpdatedState(onWebViewReady)
+    val currentOnCanGoBack by rememberUpdatedState(onCanGoBackChange)
+    val currentOnLoading by rememberUpdatedState(onLoadingChange)
+    val currentOnError by rememberUpdatedState(onErrorChange)
+    val currentOnPageNavigated by rememberUpdatedState(onPageNavigated)
+
+    val webView = remember {
+        WebView(context).apply {
+            setBackgroundColor(android.graphics.Color.BLACK)
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                mediaPlaybackRequiresUserGesture = false
+                loadWithOverviewMode = true
+                useWideViewPort = true
+                allowFileAccess = false
+                allowContentAccess = false
+                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            }
+            val defaultUserAgent = settings.userAgentString
+            if (!defaultUserAgent.isNullOrBlank()) {
+                settings.userAgentString = defaultUserAgent
+                    .replace("; wv", "")
+                    .replace(" Version/4.0", "")
+            }
+            CookieManager.getInstance().setAcceptCookie(true)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+            webChromeClient = object : WebChromeClient() {
+                override fun onShowCustomView(
+                    view: View?,
+                    callback: CustomViewCallback?
+                ) {
+                    if (view != null && callback != null) {
+                        webFullscreenHost.show(view, callback)
+                    } else {
+                        callback?.onCustomViewHidden()
+                    }
+                }
+
+                override fun onHideCustomView() {
+                    webFullscreenHost.hide()
+                }
+            }
+            webViewClient = object : WebViewClient() {
+                override fun onPageStarted(
+                    view: WebView?,
+                    url: String?,
+                    favicon: Bitmap?
+                ) {
+                    currentOnLoading(true)
+                    currentOnError(null)
+                    currentOnPageNavigated(url)
+                    currentOnCanGoBack(view?.canGoBack() == true)
+                }
+
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    currentOnLoading(false)
+                    currentOnPageNavigated(url)
+                    currentOnCanGoBack(view?.canGoBack() == true)
+                    applyPlaybackEnhancements(view, url)
+                    CookieManager.getInstance().flush()
+                    view?.postDelayed(
+                        { CookieManager.getInstance().flush() },
+                        1500L
+                    )
+                }
+
+                override fun doUpdateVisitedHistory(
+                    view: WebView?,
+                    url: String?,
+                    isReload: Boolean
+                ) {
+                    super.doUpdateVisitedHistory(view, url, isReload)
+                    applyPlaybackEnhancements(view, url)
+                    CookieManager.getInstance().flush()
+                }
+
+                override fun onReceivedError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    error: WebResourceError?
+                ) {
+                    if (request?.isForMainFrame == true) {
+                        currentOnLoading(false)
+                        currentOnError(
+                            "无法加载 YouTube：${error?.description ?: "网络错误"}"
+                        )
+                    }
+                }
+
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?,
+                    request: WebResourceRequest?
+                ): Boolean {
+                    if (request?.isForMainFrame != true) return false
+                    val uri = request.url
+                    val scheme = uri.scheme?.lowercase().orEmpty()
+                    if (scheme == "http" || scheme == "https") {
+                        if (isAllowedSiteHost(uri.host)) return false
+                        openExternalUrl(view?.context ?: context, uri.toString())
+                        return true
+                    }
+                    if (scheme == "intent") {
+                        runCatching {
+                            val intent = Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME)
+                            (view?.context ?: context).startActivity(intent)
+                        }
+                    }
+                    return true
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(targetUrl, loadTargetToken) {
+        currentOnError(null)
+        webView.loadUrl(targetUrl)
+    }
+    LaunchedEffect(reloadToken) {
+        if (reloadToken > 0) {
+            currentOnError(null)
+            webView.reload()
+        }
+    }
+    DisposableEffect(webView) {
+        currentOnReady(webView)
+        onDispose {
+            currentOnReady(null)
+            if (webFullscreenHost.isActive) webFullscreenHost.hide()
+            (webView.parent as? ViewGroup)?.removeView(webView)
+            webView.stopLoading()
+            CookieManager.getInstance().flush()
+            webView.destroy()
+        }
+    }
+
+    AndroidView(
+        factory = { webView },
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun ChannelSidebar(
+    channels: List<LiveChannel>,
+    savedChannels: List<LiveChannel>,
+    hiddenBundledCount: Int,
+    checkingUpdate: Boolean,
+    selectedChannelId: String,
+    showingHome: Boolean,
+    onSelectChannel: (LiveChannel) -> Unit,
+    onRemoveChannel: (LiveChannel) -> Unit,
+    onRestoreBundledChannels: () -> Unit,
+    onCheckUpdate: () -> Unit,
+    onHome: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val groups = remember(channels) {
+        listOf("全部") + channels.map { it.groupName }.distinct()
+    }
+    var selectedGroup by rememberSaveable { mutableStateOf("全部") }
+    LaunchedEffect(groups) {
+        if (selectedGroup !in groups) selectedGroup = "全部"
+    }
+    val savedFiltered = remember(savedChannels, selectedGroup) {
+        if (selectedGroup == "全部") {
+            savedChannels
+        } else {
+            savedChannels.filter { it.groupName == selectedGroup }
+        }
+    }
+    val savedIds = remember(savedChannels) { savedChannels.map { it.id }.toSet() }
+    val bundledFiltered = remember(channels, savedIds, selectedGroup) {
+        channels.filter { channel ->
+            channel.id !in savedIds &&
+                (selectedGroup == "全部" || channel.groupName == selectedGroup)
+        }
+    }
+
+    Column(
+        modifier = modifier.background(PanelBackground)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "直播频道",
+                    color = Ink,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "${channels.size} 路",
+                    color = Muted,
+                    fontSize = 13.sp
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "优先请求 1080P · 卡顿自动降档",
+                color = Muted,
+                fontSize = 12.sp
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                FocusButton(
+                    text = if (checkingUpdate) "检查中…" else "检查更新",
+                    onClick = {
+                        if (!checkingUpdate) onCheckUpdate()
+                    }
+                )
+                Text(
+                    text = "当前 v${BuildConfig.VERSION_NAME}",
+                    color = Muted,
+                    fontSize = 12.sp
+                )
+            }
+        }
+
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(groups, key = { it }) { group ->
+                FocusButton(
+                    text = group,
+                    onClick = { selectedGroup = group },
+                    selected = selectedGroup == group
+                )
+            }
+        }
+
+        Spacer(Modifier.height(6.dp))
+        DividerLine()
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            contentPadding = PaddingValues(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            item(key = "youtube-home") {
+                SiteRow(
+                    title = "YouTube 首页 / 搜索",
+                    badge = "官网",
+                    selected = showingHome,
+                    onClick = onHome
+                )
+            }
+            if (hiddenBundledCount > 0) {
+                item(key = "restore-bundled") {
+                    FocusButton(
+                        text = "恢复内置频道（$hiddenBundledCount）",
+                        onClick = onRestoreBundledChannels
+                    )
+                }
+            }
+            if (savedFiltered.isNotEmpty()) {
+                item(key = "saved-heading") {
+                    SectionLabel("我的播放列表")
+                }
+                items(savedFiltered, key = { "saved-${it.id}" }) { channel ->
+                    SiteRow(
+                        title = channel.name,
+                        badge = channel.groupName,
+                        selected = !showingHome && channel.id == selectedChannelId,
+                        onClick = { onSelectChannel(channel) },
+                        onDelete = { onRemoveChannel(channel) }
+                    )
+                }
+            }
+            if (bundledFiltered.isNotEmpty()) {
+                item(key = "bundled-heading") {
+                    SectionLabel("内置频道")
+                }
+                items(bundledFiltered, key = { "bundled-${it.id}" }) { channel ->
+                    SiteRow(
+                        title = channel.name,
+                        badge = channel.groupName,
+                        selected = !showingHome && channel.id == selectedChannelId,
+                        onClick = { onSelectChannel(channel) },
+                        onDelete = { onRemoveChannel(channel) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(
+        text = text,
+        color = Muted,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+    )
+}
+
+@Composable
+private fun SiteRow(
+    title: String,
+    badge: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onDelete: (() -> Unit)? = null
+) {
+    var focused by remember { mutableStateOf(false) }
+    var deleteFocused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(11.dp)
+    val active = focused || deleteFocused || selected
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(if (selected) Color(0xFF39201F) else PanelRaised)
+            .border(
+                width = if (active) 2.dp else 1.dp,
+                color = when {
+                    focused || deleteFocused -> Color.White
+                    selected -> YoutubeRed
+                    else -> PanelLine
+                },
+                shape = shape
+            ),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .onFocusChanged { focused = it.isFocused }
+                .clickable(onClick = onClick)
+                .padding(start = 12.dp, end = 8.dp, top = 11.dp, bottom = 11.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(YoutubeRed)
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = title,
+                color = Ink,
+                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = badge,
+                color = if (selected) YoutubeRed else Muted,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
+        }
+        if (onDelete != null) {
+            Box(
+                modifier = Modifier
+                    .onFocusChanged { deleteFocused = it.isFocused }
+                    .clickable(onClick = onDelete)
+                    .padding(horizontal = 12.dp, vertical = 11.dp)
+            ) {
+                Text(
+                    text = "移除",
+                    color = Danger,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FocusButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    primary: Boolean = false
+) {
+    var focused by remember { mutableStateOf(false) }
+    val highlighted = selected || primary
+    val background = if (highlighted) YoutubeRed else PanelRaised
+    val foreground = if (highlighted) Color.White else Ink
+    val borderColor = when {
+        focused -> Color.White
+        selected -> YoutubeRed
+        else -> PanelLine
+    }
+    val shape = RoundedCornerShape(10.dp)
+
+    Box(
+        modifier = modifier
+            .onFocusChanged { focused = it.isFocused }
+            .clip(shape)
+            .background(background)
+            .border(if (focused) 2.dp else 1.dp, borderColor, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            color = foreground,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun DividerLine(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(1.dp)
+            .background(PanelLine)
+    )
+}
+
+@Composable
+private fun AddChannelDialog(
+    draft: ChannelDraft,
+    onDismiss: () -> Unit,
+    onSave: (name: String, groupName: String) -> Unit
+) {
+    var name by remember(draft.url) { mutableStateOf(draft.name) }
+    var groupName by remember(draft.url) { mutableStateOf(draft.groupName) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "添加到播放列表",
+                color = Ink,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.widthIn(max = 520.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "保存后，下次可以在侧边“我的播放列表”直接点击播放。",
+                    color = Muted
+                )
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { if (it.length <= 100) name = it },
+                    label = { Text("频道名称") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = groupName,
+                    onValueChange = { if (it.length <= 40) groupName = it },
+                    label = { Text("分组") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = draft.url,
+                    color = Muted,
+                    fontSize = 11.sp,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(name, groupName) }) {
+                Text("保存")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消")
+            }
+        }
+    )
+}
+
+@Composable
+private fun UpdateAvailableDialog(
+    info: UpdateInfo,
+    currentVersion: String,
+    onDismiss: () -> Unit,
+    onInstall: () -> Unit
+) {
+    val sizeText = if (info.apkSize > 0) {
+        String.format("%.1f MB", info.apkSize / 1024.0 / 1024.0)
+    } else {
+        "大小未知"
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "发现新版本 ${info.tagName}",
+                color = Ink,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.widthIn(max = 540.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "当前版本 v$currentVersion → 新版本 ${info.versionName}",
+                    color = Muted
+                )
+                Text(
+                    text = info.releaseNotes.take(1800),
+                    color = Ink
+                )
+                Text(
+                    text = "安装包：$sizeText",
+                    color = Muted,
+                    fontSize = 12.sp
+                )
+                Text(
+                    text = "下载完成后会调用系统安装界面；首次使用需允许本应用安装未知应用。",
+                    color = Muted,
+                    fontSize = 12.sp
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onInstall) {
+                Text("立即更新")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("稍后")
+            }
+        }
+    )
+}
+
+@Composable
+private fun UpdateErrorDialog(
+    message: String,
+    onDismiss: () -> Unit,
+    onRetry: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "在线更新",
+                color = Ink,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Text(text = message, color = Muted)
+        },
+        confirmButton = {
+            TextButton(onClick = onRetry) {
+                Text("重试")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("关闭")
+            }
+        }
+    )
+}
+
+private fun parseCapturedPage(rawResult: String?): CapturedPage? {
+    if (rawResult.isNullOrBlank()) return null
+    return runCatching {
+        val firstValue = JSONTokener(rawResult).nextValue()
+        val json = when (firstValue) {
+            is String -> JSONObject(firstValue)
+            is JSONObject -> firstValue
+            else -> return@runCatching null
+        }
+        CapturedPage(
+            url = json.optString("url"),
+            canonicalUrl = json.optString("canonical"),
+            channelUrl = json.optString("channel"),
+            channelTitle = json.optString("channelTitle"),
+            title = json.optString("title")
+        )
+    }.getOrNull()
+}
+
+private fun isAllowedSiteHost(host: String?): Boolean {
+    val normalized = host?.lowercase().orEmpty()
+    return normalized == "youtube.com" ||
+        normalized.endsWith(".youtube.com") ||
+        normalized == "youtu.be" ||
+        normalized == "google.com" ||
+        normalized.endsWith(".google.com") ||
+        normalized == "google.com.hk" ||
+        normalized.endsWith(".google.com.hk") ||
+        normalized == "recaptcha.net" ||
+        normalized.endsWith(".recaptcha.net")
+}
+
+private fun openExternalUrl(context: Context, url: String) {
+    runCatching {
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    }
+}
+
+private fun applyPlaybackEnhancements(view: WebView?, url: String?) {
+    if (view != null && !url.isNullOrBlank() && isYoutubePlaybackPage(url)) {
+        view.evaluateJavascript(FORCE_UNMUTE_SCRIPT, null)
+        view.evaluateJavascript(PREFER_1080P_SCRIPT, null)
+    }
+}
+
+private const val FORCE_UNMUTE_SCRIPT = """
+(function () {
+  function getPlayer() {
+    return document.getElementById('movie_player');
+  }
+  function unmutePlayer(force) {
+    var player = getPlayer();
+    if (!player) return;
+    var muted = false;
+    try {
+      if (typeof player.isMuted === 'function') muted = player.isMuted();
+    } catch (error) {}
+    if ((muted || force) && typeof player.unMute === 'function') {
+      try { player.unMute(); } catch (error) {}
+    }
+    try {
+      if (typeof player.getVolume === 'function' &&
+          typeof player.setVolume === 'function' &&
+          player.getVolume() === 0) {
+        player.setVolume(100);
+      }
+    } catch (error) {}
+  }
+  function unmuteVideo(video) {
+    var changed = false;
+    try {
+      if (video.muted) {
+        video.muted = false;
+        changed = true;
+      }
+      if (video.volume === 0) {
+        video.volume = 1;
+        changed = true;
+      }
+    } catch (error) {}
+    unmutePlayer(changed);
+  }
+  function attach() {
+    unmutePlayer(false);
+    var videos = document.getElementsByTagName('video');
+    for (var i = 0; i < videos.length; i++) {
+      var video = videos[i];
+      if (!video.dataset.ytLiveUnmuteBound) {
+        video.dataset.ytLiveUnmuteBound = '1';
+        video.addEventListener('loadeddata', function () { unmuteVideo(this); });
+        video.addEventListener('playing', function () {
+          unmutePlayer(true);
+          unmuteVideo(this);
+        });
+      }
+      if (!video.paused) unmuteVideo(video);
+    }
+  }
+  attach();
+  if (window.__ytLiveUnmuteWatch) clearInterval(window.__ytLiveUnmuteWatch);
+  var checks = 0;
+  window.__ytLiveUnmuteWatch = setInterval(function () {
+    attach();
+    if (++checks >= 40) clearInterval(window.__ytLiveUnmuteWatch);
+  }, 250);
+})()
+"""
+
+private const val PREFER_1080P_SCRIPT = """
+(function () {
+  if (window.__ytLiveQualityWatch) {
+    clearInterval(window.__ytLiveQualityWatch);
+    window.__ytLiveQualityWatch = null;
+  }
+  var targets = ['hd1080', 'hd720', 'large', 'medium', 'small', 'tiny'];
+  var lastApplyAt = 0;
+  var applyAttempts = 0;
+  var lockedAt = 0;
+  var stalled = 0;
+  var lastStallAt = 0;
+  var degraded = false;
+  var startedAt = Date.now();
+
+  function getPlayer() {
+    return document.getElementById('movie_player');
+  }
+  function pickTarget(levels) {
+    for (var i = 0; i < targets.length; i++) {
+      if (levels.indexOf(targets[i]) >= 0) return targets[i];
+    }
+    return null;
+  }
+  function relaxToAdaptiveRange() {
+    if (degraded) return;
+    degraded = true;
+    var player = getPlayer();
+    if (player) {
+      try { player.setPlaybackQualityRange('tiny', 'hd1080'); } catch (error) {}
+      try { player.setPlaybackQuality('default'); } catch (error) {}
+    }
+    if (window.__ytLiveQualityWatch) {
+      clearInterval(window.__ytLiveQualityWatch);
+      window.__ytLiveQualityWatch = null;
+    }
+  }
+  function applyPreferredQuality() {
+    if (degraded || lockedAt) return;
+    var player = getPlayer();
+    if (!player ||
+        typeof player.getAvailableQualityLevels !== 'function' ||
+        typeof player.setPlaybackQualityRange !== 'function') {
+      return;
+    }
+    var levels = [];
+    try { levels = player.getAvailableQualityLevels() || []; } catch (error) { return; }
+    if (!levels.length) return;
+    var target = pickTarget(levels);
+    if (!target) return;
+
+    var current = '';
+    try { current = player.getPlaybackQuality() || ''; } catch (error) {}
+    var now = Date.now();
+    if (!lastApplyAt || now - lastApplyAt >= 2000) {
+      if (applyAttempts >= 6) {
+        relaxToAdaptiveRange();
+        return;
+      }
+      applyAttempts += 1;
+      try { player.setPlaybackQualityRange(target, target); } catch (error) {}
+      try { player.setPlaybackQuality(target); } catch (error) {}
+      lastApplyAt = now;
+    }
+    if (current === target && lastApplyAt) {
+      lockedAt = now;
+      stalled = 0;
+      lastStallAt = now;
+    }
+  }
+  function bindHealthEvents() {
+    var videos = document.getElementsByTagName('video');
+    for (var i = 0; i < videos.length; i++) {
+      var video = videos[i];
+      if (video.dataset.ytLiveQualityBound) continue;
+      video.dataset.ytLiveQualityBound = '1';
+      var markStall = function () {
+        var now = Date.now();
+        if (now - lastStallAt > 5000) {
+          stalled += 1;
+          lastStallAt = now;
+        }
+      };
+      video.addEventListener('waiting', markStall);
+      video.addEventListener('stalled', markStall);
+    }
+  }
+  function relaxIfUnstable() {
+    if (!lockedAt || degraded) return;
+    var unstable = stalled >= 2;
+    var video = document.getElementsByTagName('video')[0];
+    if (video && typeof video.getVideoPlaybackQuality === 'function') {
+      var stats = video.getVideoPlaybackQuality();
+      if (stats && stats.totalVideoFrames > 180) {
+        var droppedRatio = stats.droppedVideoFrames / stats.totalVideoFrames;
+        if (droppedRatio > 0.12) unstable = true;
+      }
+    }
+    if (!unstable) return;
+    relaxToAdaptiveRange();
+  }
+
+  applyPreferredQuality();
+  bindHealthEvents();
+  window.__ytLiveQualityWatch = setInterval(function () {
+    applyPreferredQuality();
+    bindHealthEvents();
+    relaxIfUnstable();
+    if (!degraded && Date.now() - startedAt >= 600000) {
+      clearInterval(window.__ytLiveQualityWatch);
+      window.__ytLiveQualityWatch = null;
+    }
+  }, 500);
+})()
+"""
+
+private const val CAPTURE_PAGE_SCRIPT = """
+(function () {
+  try {
+    var canonical = "";
+    var canonicalLink = document.querySelector('link[rel="canonical"]');
+    if (canonicalLink && canonicalLink.href) canonical = canonicalLink.href;
+
+    var channelPattern = /^https:\/\/(?:www|m)\.youtube\.com\/(channel\/UC[\w-]+|@[^/?#]+)/;
+    var channel = "";
+    var channelTitle = "";
+    var preferred = [
+      'ytd-video-owner-renderer a[href]',
+      '.slim-video-information-channel-video-owner a[href]',
+      'a.ytAttributedStringLink[href*="/channel/"]',
+      'a.ytAttributedStringLink[href*="/@"]',
+      'ytm-slim-video-metadata-section-renderer a[href*="/channel/"]',
+      'ytm-slim-video-metadata-section-renderer a[href*="/@"]',
+      'a.yt-core-attributed-string__link[href*="/channel/"]',
+      'a.yt-core-attributed-string__link[href*="/@"]'
+    ];
+    for (var p = 0; p < preferred.length && !channel; p++) {
+      var preferredLink = document.querySelector(preferred[p]);
+      if (preferredLink && preferredLink.href) {
+        var preferredMatch = preferredLink.href.match(channelPattern);
+        if (preferredMatch) {
+          channel = "https://www.youtube.com/" + preferredMatch[1];
+          channelTitle = (preferredLink.innerText || preferredLink.textContent || "").trim();
+        }
+      }
+    }
+    if (!channel) {
+      var links = document.querySelectorAll('a[href]');
+      for (var i = 0; i < links.length; i++) {
+        var href = links[i].href || "";
+        var match = href.match(channelPattern);
+        if (match) {
+          channel = "https://www.youtube.com/" + match[1];
+          channelTitle = (links[i].innerText || links[i].textContent || "").trim();
+          break;
+        }
+      }
+    }
+
+    return JSON.stringify({
+      url: location.href,
+      canonical: canonical,
+      channel: channel,
+      channelTitle: channelTitle,
+      title: document.title
+    });
+  } catch (error) {
+    return JSON.stringify({
+      url: location.href,
+      canonical: "",
+      channel: "",
+      channelTitle: "",
+      title: document.title
+    });
+  }
+})()
+"""
