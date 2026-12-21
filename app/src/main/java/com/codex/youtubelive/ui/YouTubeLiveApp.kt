@@ -269,7 +269,14 @@ fun YoutubeLiveApp() {
         Toast.makeText(context, "已从播放列表移除", Toast.LENGTH_SHORT).show()
     }
     val restoreBundledChannels: () -> Unit = {
+        val bundledIds = BUNDLED_CHANNELS.map { it.id }.toSet()
+        val bundledUrls = BUNDLED_CHANNELS.map { it.url }.toSet()
+        val cleanedSaved = savedChannels.filterNot {
+            it.id in bundledIds || it.url in bundledUrls
+        }
+        savedChannels = cleanedSaved
         hiddenBundledIds = emptySet()
+        channelStore.save(cleanedSaved)
         channelStore.saveHiddenBundledIds(emptySet())
         Toast.makeText(context, "已恢复内置频道", Toast.LENGTH_SHORT).show()
     }
@@ -380,8 +387,7 @@ fun YoutubeLiveApp() {
             when (
                 val result = DavBackupManager.uploadBackup(
                     config,
-                    savedChannels.toList(),
-                    hiddenBundledIds.toSet(),
+                    allChannels.toList(),
                     BuildConfig.VERSION_NAME
                 )
             ) {
@@ -404,7 +410,7 @@ fun YoutubeLiveApp() {
         }
     }
     val restorePlaylist: (PlaylistSnapshot) -> Unit = { snapshot ->
-        val restoredSaved = snapshot.savedChannels
+        val restoredSaved = snapshot.channels
         val restoredHidden = snapshot.hiddenBundledIds
         lastAutoBackupSignature = playlistSignature(restoredSaved, restoredHidden)
         savedChannels = restoredSaved
@@ -555,8 +561,7 @@ fun YoutubeLiveApp() {
         ) {
             DavBackupScreen(
                 config = davConfig,
-                savedChannels = savedChannels,
-                hiddenBundledIds = hiddenBundledIds,
+                channels = allChannels,
                 onSaveConfig = { newConfig ->
                     davConfigStore.save(newConfig)
                     davConfig = newConfig
@@ -674,6 +679,7 @@ private fun LiveContent(
             targetUrl = targetUrl,
             loadTargetToken = loadTargetToken,
             reloadToken = reloadToken,
+            compactPlayer = !wide,
             loading = loading,
             error = loadError,
             webFullscreenHost = webFullscreenHost,
@@ -733,6 +739,7 @@ private fun PlayerSurface(
     targetUrl: String,
     loadTargetToken: Int,
     reloadToken: Int,
+    compactPlayer: Boolean,
     loading: Boolean,
     error: String?,
     webFullscreenHost: WebFullscreenHost,
@@ -759,6 +766,16 @@ private fun PlayerSurface(
             onPageNavigated = onPageNavigated,
             modifier = Modifier.fillMaxSize()
         )
+
+        if (compactPlayer) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(26.dp)
+                    .background(Color.Black)
+            )
+        }
 
         Box(modifier = Modifier.fillMaxSize()) {
             if (loading && error == null) {
@@ -993,58 +1010,9 @@ private fun ChannelSidebar(
     Column(
         modifier = modifier.background(PanelBackground)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "直播频道",
-                    color = Ink,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f)
-                )
-                Text(
-                    text = "${channels.size} 路",
-                    color = Muted,
-                    fontSize = 13.sp
-                )
-            }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "优先请求 1080P · 卡顿自动降档",
-                color = Muted,
-                fontSize = 12.sp
-            )
-            Spacer(Modifier.height(8.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                FocusButton(
-                    text = if (checkingUpdate) "检查中…" else "检查更新",
-                    onClick = {
-                        if (!checkingUpdate) onCheckUpdate()
-                    }
-                )
-                FocusButton(
-                    text = "DAV 备份",
-                    onClick = onOpenDavBackup
-                )
-            }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "当前 v${BuildConfig.VERSION_NAME}",
-                color = Muted,
-                fontSize = 12.sp
-            )
-        }
-
         LazyRow(
             modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             items(groups, key = { it }) { group ->
@@ -1056,7 +1024,26 @@ private fun ChannelSidebar(
             }
         }
 
-        Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FocusButton(
+                text = if (checkingUpdate) "检查中…" else "检查更新",
+                onClick = {
+                    if (!checkingUpdate) onCheckUpdate()
+                }
+            )
+            FocusButton(
+                text = "DAV 备份",
+                onClick = onOpenDavBackup
+            )
+        }
+
+        Spacer(Modifier.height(4.dp))
         DividerLine()
 
         LazyColumn(

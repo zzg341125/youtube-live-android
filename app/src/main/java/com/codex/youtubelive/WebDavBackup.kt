@@ -33,8 +33,9 @@ data class DavBackupFile(
 )
 
 data class PlaylistSnapshot(
-    val savedChannels: List<LiveChannel>,
+    val channels: List<LiveChannel>,
     val hiddenBundledIds: Set<String>,
+    val authoritative: Boolean,
     val exportedAt: Long,
     val exportedAtText: String,
     val appVersion: String
@@ -117,8 +118,7 @@ object DavBackupManager {
 
     suspend fun uploadBackup(
         config: DavConfig,
-        savedChannels: List<LiveChannel>,
-        hiddenBundledIds: Set<String>,
+        channels: List<LiveChannel>,
         appVersion: String
     ): DavResult<String> = withContext(Dispatchers.IO) {
         try {
@@ -129,7 +129,7 @@ object DavBackupManager {
             ensureDirectory(config, baseUrl)?.let { return@withContext it }
             val now = System.currentTimeMillis()
             val fileName = buildBackupFileName(now)
-            val json = serializeSnapshot(savedChannels, hiddenBundledIds, now, appVersion)
+            val json = serializeSnapshot(channels, now, appVersion)
             val response = request(
                 config = config,
                 method = "PUT",
@@ -217,31 +217,36 @@ object DavBackupManager {
     }
 
     private fun serializeSnapshot(
-        savedChannels: List<LiveChannel>,
-        hiddenBundledIds: Set<String>,
+        channels: List<LiveChannel>,
         exportedAt: Long,
         appVersion: String
     ): String {
-        val channels = JSONArray()
-        savedChannels.forEach { channel ->
-            channels.put(
-                JSONObject()
-                    .put("id", channel.id)
-                    .put("name", channel.name)
-                    .put("groupName", channel.groupName)
-                    .put("url", channel.url)
-            )
+        fun channelArray(): JSONArray {
+            val array = JSONArray()
+            channels.forEach { channel ->
+                array.put(
+                    JSONObject()
+                        .put("id", channel.id)
+                        .put("name", channel.name)
+                        .put("groupName", channel.groupName)
+                        .put("url", channel.url)
+                )
+            }
+            return array
         }
-        val hidden = JSONArray()
-        hiddenBundledIds.sorted().forEach { hidden.put(it) }
+        val bundledIds = JSONArray()
+        BUNDLED_CHANNELS.forEach { bundledIds.put(it.id) }
         return JSONObject()
             .put("format", BACKUP_FORMAT)
-            .put("version", 1)
+            .put("version", 2)
+            .put("authoritative", true)
+            .put("channels", channelArray())
+            // 兼容 1.6.0：旧版把 savedChannels 全部视作用户频道并隐藏内置频道。
+            .put("savedChannels", channelArray())
+            .put("hiddenBundledIds", bundledIds)
             .put("exportedAt", exportedAt)
             .put("exportedAtText", EXPORT_TIME_FORMAT.format(Date(exportedAt)))
             .put("appVersion", appVersion)
-            .put("savedChannels", channels)
-            .put("hiddenBundledIds", hidden)
             .toString(2)
     }
 
@@ -251,8 +256,14 @@ object DavBackupManager {
             if (root.optString("format") != BACKUP_FORMAT) {
                 return DavResult.Error("不是有效的 YouTube 直播播放列表备份文件")
             }
-            val saved = buildList {
-                val array = root.optJSONArray("savedChannels") ?: JSONArray()
+            val authoritative = root.optBoolean("authoritative", false)
+            val channelsArray = if (authoritative) {
+                root.optJSONArray("channels") ?: JSONArray()
+            } else {
+                root.optJSONArray("savedChannels") ?: JSONArray()
+            }
+            val channels = buildList {
+                val array = channelsArray
                 for (index in 0 until array.length()) {
                     val item = array.optJSONObject(index) ?: continue
                     val id = item.optString("id")
@@ -274,16 +285,21 @@ object DavBackupManager {
             }
             val knownBundledIds = BUNDLED_CHANNELS.map { it.id }.toSet()
             val hidden = buildSet {
-                val array = root.optJSONArray("hiddenBundledIds") ?: JSONArray()
-                for (index in 0 until array.length()) {
-                    val id = array.optString(index)
-                    if (id in knownBundledIds) add(id)
+                if (authoritative) {
+                    addAll(knownBundledIds)
+                } else {
+                    val array = root.optJSONArray("hiddenBundledIds") ?: JSONArray()
+                    for (index in 0 until array.length()) {
+                        val id = array.optString(index)
+                        if (id in knownBundledIds) add(id)
+                    }
                 }
             }
             DavResult.Success(
                 PlaylistSnapshot(
-                    savedChannels = saved,
+                    channels = channels,
                     hiddenBundledIds = hidden,
+                    authoritative = authoritative,
                     exportedAt = root.optLong("exportedAt", 0L),
                     exportedAtText = root.optString("exportedAtText", "未知时间"),
                     appVersion = root.optString("appVersion", "未知版本")

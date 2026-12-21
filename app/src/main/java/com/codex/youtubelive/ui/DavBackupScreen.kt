@@ -58,8 +58,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun DavBackupScreen(
     config: DavConfig,
-    savedChannels: List<LiveChannel>,
-    hiddenBundledIds: Set<String>,
+    channels: List<LiveChannel>,
     onSaveConfig: (DavConfig) -> Unit,
     onRestore: (PlaylistSnapshot) -> Unit,
     onClose: () -> Unit
@@ -261,8 +260,7 @@ fun DavBackupScreen(
                                 when (
                                     val result = DavBackupManager.uploadBackup(
                                         normalized,
-                                        savedChannels,
-                                        hiddenBundledIds,
+                                        channels,
                                         BuildConfig.VERSION_NAME
                                     )
                                 ) {
@@ -429,8 +427,15 @@ fun DavBackupScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("备份时间：${restore.exportedAtText}", color = Ink)
                     Text("备份版本：${restore.appVersion}", color = Muted)
-                    Text("自定义频道：${restore.savedChannels.size} 个", color = Ink)
-                    Text("隐藏内置频道：${restore.hiddenBundledIds.size} 个", color = Ink)
+                    Text("备份频道列表：${restore.channels.size} 个", color = Ink)
+                    Text(
+                        if (restore.authoritative) {
+                            "以备份列表为准，内置频道也按此备份恢复"
+                        } else {
+                            "旧版备份；将按旧版隐藏内置频道规则恢复"
+                        },
+                        color = Muted
+                    )
                     Text(
                         "恢复会覆盖当前播放列表和内置频道隐藏状态。",
                         color = Danger,
