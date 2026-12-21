@@ -13,6 +13,7 @@ val PanelBackground = Color(0xFF101314)
 val PanelRaised = Color(0xFF191D1F)
 val PanelLine = Color(0xFF30363A)
 val Danger = Color(0xFFFF6B63)
+val Mint = Color(0xFF82E6B5)
 
 private val DarkColors = darkColorScheme(
     primary = YoutubeRed,

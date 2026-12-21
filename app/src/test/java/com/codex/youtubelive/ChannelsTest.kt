@@ -54,7 +54,7 @@ class ChannelsTest {
     @Test
     fun resolvesSavableUrlsForLiveVideosAndChannelPages() {
         assertEquals(
-            "https://www.youtube.com/channel/UCp2f7tGJGN6R9Muxipem8Nw/live",
+            "https://www.youtube.com/watch?v=abc123",
             resolveSavableChannelUrl(
                 currentUrl = "https://m.youtube.com/watch?v=abc123",
                 canonicalUrl = "https://www.youtube.com/watch?v=abc123",
@@ -78,7 +78,7 @@ class ChannelsTest {
             )
         )
         assertEquals(
-            "https://www.youtube.com/@%E4%B8%AD%E5%A4%A9/live",
+            "https://www.youtube.com/watch?v=abc123",
             resolveSavableChannelUrl(
                 currentUrl = "https://m.youtube.com/watch?v=abc123",
                 canonicalUrl = "https://www.youtube.com/watch?v=abc123",
@@ -92,6 +92,19 @@ class ChannelsTest {
                 pageChannelUrl = null
             )
         )
+        assertEquals(
+            "https://www.youtube.com/watch?v=abc123",
+            normalizeSavedChannelUrl("https://youtu.be/abc123?si=tracking")
+        )
+        assertEquals(
+            "https://www.youtube.com/watch?v=abc123",
+            normalizeSavedChannelUrl("https://m.youtube.com/watch?v=abc123")
+        )
+        assertEquals(
+            "https://www.youtube.com/@demo/live",
+            normalizeSavedChannelUrl("@demo/live")
+        )
+        assertNull(normalizeSavedChannelUrl("https://example.com/watch?v=abc"))
     }
 
     @Test

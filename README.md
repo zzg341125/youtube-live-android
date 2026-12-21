@@ -18,14 +18,20 @@
 - 支持网页内返回、顶部刷新、手机竖屏和电视宽屏布局。
 - 支持 Android TV 遥控器方向键焦点和确认键操作。
 - 在线更新：启动时静默检查 GitHub Releases，侧边栏可手动“检查更新”；发现新版后显示更新说明，下载 APK 并调用系统安装器。
+- WebDAV 备份与恢复：侧边栏“DAV 备份”可配置 DAV 目录地址、用户名和密码；用户名和密码按要求明文保存并在界面明文显示。
+- 每次手动备份都会生成带毫秒时间和随机后缀的独立 JSON 文件，不会覆盖旧备份；播放列表新增、移除或恢复变化后可按开关自动上传新备份。
+- 恢复时通过 WebDAV `PROPFIND` 列出服务器历史备份，可先刷新列表、选择具体文件、查看备份时间和数量摘要，再确认覆盖恢复自定义频道及内置频道隐藏状态。
+- 修正“添加当前频道”：观看普通直播视频时保存精确的 `watch?v=...` 地址，频道页才保存频道 `/live` 入口；添加弹窗中的播放地址可编辑并会自动规范化为 `www.youtube.com`。
 
 ## 在线更新与发布
 
 - GitHub 仓库：`https://github.com/zzg341125/youtube-live-android`
 - 更新检查接口：`https://api.github.com/repos/zzg341125/youtube-live-android/releases/latest`
-- Release 资源需要包含一个非 `debug` 的 `.apk` 文件，例如 `youtube-live-1.5.0-release.apk`。
+- Release 资源需要包含一个非 `debug` 的 `.apk` 文件，例如 `youtube-live-1.6.0-release.apk`。
 - 在线升级要求新旧 APK 使用同一签名证书；发布包必须继续用同一把签名密钥构建，否则系统会拒绝覆盖安装。
 - Android 8+ 首次升级需要允许本应用安装未知应用。
+- WebDAV 备份文件命名格式：`youtube-live-backup-yyyyMMdd-HHmmss-SSS-随机6位.json`；备份内容包含自定义频道、隐藏的内置频道 ID、导出时间和应用版本。
+- WebDAV 密码按要求明文存入本机 `SharedPreferences` 并在设置界面显示；公网 WebDAV 必须使用 HTTPS，HTTP 仅允许本机或局域网地址，但 HTTP Basic Auth 仍会明文传输，请仅在可信局域网使用。
 
 ## 限制
 
@@ -44,7 +50,7 @@ $env:GRADLE_RO_DEP_CACHE = 'C:\Users\Administrator\.gradle\caches'
 .\gradlew.bat --no-daemon testDebugUnitTest lintDebug assembleDebug assembleRelease
 ```
 
-交付 APK：`dist/youtube-live-1.5.0-release.apk`。
+交付 APK：`dist/youtube-live-1.6.0-release.apk`。
 
 ## 技术栈
 

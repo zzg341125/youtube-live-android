@@ -75,10 +75,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import com.codex.youtubelive.BUNDLED_CHANNELS
 import com.codex.youtubelive.BuildConfig
+import com.codex.youtubelive.DavBackupManager
+import com.codex.youtubelive.DavConfig
+import com.codex.youtubelive.DavConfigStore
+import com.codex.youtubelive.DavResult
 import com.codex.youtubelive.LiveChannel
+import com.codex.youtubelive.PlaylistSnapshot
 import com.codex.youtubelive.SavedChannelStore
 import com.codex.youtubelive.UpdateCheckResult
 import com.codex.youtubelive.UpdateInfo
@@ -90,10 +97,13 @@ import com.codex.youtubelive.cleanYoutubeTitle
 import com.codex.youtubelive.findMatchingChannel
 import com.codex.youtubelive.isYoutubeHomePage
 import com.codex.youtubelive.isYoutubePlaybackPage
+import com.codex.youtubelive.normalizeSavedChannelUrl
+import com.codex.youtubelive.playlistSignature
 import com.codex.youtubelive.playbackUrl
 import com.codex.youtubelive.resolveSavableChannelUrl
 import org.json.JSONObject
 import org.json.JSONTokener
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private data class CapturedPage(
@@ -117,8 +127,17 @@ fun YoutubeLiveApp() {
         WebFullscreenHost(context as Activity)
     }
     val channelStore = remember(context) { SavedChannelStore(context) }
+    val davConfigStore = remember(context) { DavConfigStore(context) }
     var savedChannels by remember { mutableStateOf(channelStore.load()) }
     var hiddenBundledIds by remember { mutableStateOf(channelStore.loadHiddenBundledIds()) }
+    var davConfig by remember { mutableStateOf(davConfigStore.load()) }
+    var showDavBackup by remember { mutableStateOf(false) }
+    val currentPlaylistSignature = remember(savedChannels, hiddenBundledIds) {
+        playlistSignature(savedChannels, hiddenBundledIds)
+    }
+    var lastAutoBackupSignature by remember {
+        mutableStateOf(currentPlaylistSignature)
+    }
     val visibleBundledChannels = remember(hiddenBundledIds) {
         BUNDLED_CHANNELS.filterNot { it.id in hiddenBundledIds }
     }
@@ -352,6 +371,58 @@ fun YoutubeLiveApp() {
             runCatching { context.unregisterReceiver(receiver) }
         }
     }
+    LaunchedEffect(currentPlaylistSignature) {
+        if (currentPlaylistSignature == lastAutoBackupSignature) return@LaunchedEffect
+        lastAutoBackupSignature = currentPlaylistSignature
+        val config = davConfig
+        if (config.autoBackup && DavBackupManager.isConfigured(config)) {
+            delay(1200)
+            when (
+                val result = DavBackupManager.uploadBackup(
+                    config,
+                    savedChannels.toList(),
+                    hiddenBundledIds.toSet(),
+                    BuildConfig.VERSION_NAME
+                )
+            ) {
+                is DavResult.Success -> {
+                    Toast.makeText(
+                        context,
+                        "播放列表已自动备份：${result.value}",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+
+                is DavResult.Error -> {
+                    Toast.makeText(
+                        context,
+                        "自动备份失败：${result.message}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+    }
+    val restorePlaylist: (PlaylistSnapshot) -> Unit = { snapshot ->
+        val restoredSaved = snapshot.savedChannels
+        val restoredHidden = snapshot.hiddenBundledIds
+        lastAutoBackupSignature = playlistSignature(restoredSaved, restoredHidden)
+        savedChannels = restoredSaved
+        hiddenBundledIds = restoredHidden
+        channelStore.save(restoredSaved)
+        channelStore.saveHiddenBundledIds(restoredHidden)
+        val remaining = restoredSaved +
+            BUNDLED_CHANNELS.filterNot { it.id in restoredHidden }
+        val nextChannel = remaining.firstOrNull()
+        if (nextChannel != null) {
+            selectedChannelId = nextChannel.id
+            showingHome = false
+        } else {
+            selectedChannelId = ""
+            showingHome = true
+        }
+        loadTargetToken += 1
+    }
     val handlePageNavigation: (String?) -> Unit = { rawUrl ->
         if (!rawUrl.isNullOrBlank()) {
             val matchedChannel = findMatchingChannel(rawUrl, allChannels)
@@ -398,6 +469,7 @@ fun YoutubeLiveApp() {
                 onRemoveChannel = removeChannel,
                 onRestoreBundledChannels = restoreBundledChannels,
                 onCheckUpdate = { checkForUpdates(false) },
+                onOpenDavBackup = { showDavBackup = true },
                 onHome = openHome,
                 onRetry = retryTarget,
                 onWebViewReady = { webViewRef = it },
@@ -414,13 +486,13 @@ fun YoutubeLiveApp() {
         AddChannelDialog(
             draft = draft,
             onDismiss = { channelDraft = null },
-            onSave = { name, groupName ->
+            onSave = { name, groupName, normalizedUrl ->
                 val normalizedName = name.trim().take(100)
                     .ifBlank { "我的 YouTube 频道" }
                 val normalizedGroup = groupName.trim().take(40)
                     .ifBlank { "我的频道" }
                 val updated = savedChannels.toMutableList()
-                val existingIndex = updated.indexOfFirst { it.url == draft.url }
+                val existingIndex = updated.indexOfFirst { it.url == normalizedUrl }
                 val saved = if (existingIndex >= 0) {
                     updated[existingIndex].copy(
                         name = normalizedName,
@@ -431,7 +503,7 @@ fun YoutubeLiveApp() {
                         id = "saved-${System.currentTimeMillis()}",
                         name = normalizedName,
                         groupName = normalizedGroup,
-                        url = draft.url
+                        url = normalizedUrl
                     )
                 }
                 if (existingIndex >= 0) {
@@ -471,6 +543,28 @@ fun YoutubeLiveApp() {
                 checkForUpdates(false)
             }
         )
+    }
+
+    if (showDavBackup) {
+        Dialog(
+            onDismissRequest = { showDavBackup = false },
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
+        ) {
+            DavBackupScreen(
+                config = davConfig,
+                savedChannels = savedChannels,
+                hiddenBundledIds = hiddenBundledIds,
+                onSaveConfig = { newConfig ->
+                    davConfigStore.save(newConfig)
+                    davConfig = newConfig
+                },
+                onRestore = restorePlaylist,
+                onClose = { showDavBackup = false }
+            )
+        }
     }
 }
 
@@ -546,6 +640,7 @@ private fun LiveContent(
     onRemoveChannel: (LiveChannel) -> Unit,
     onRestoreBundledChannels: () -> Unit,
     onCheckUpdate: () -> Unit,
+    onOpenDavBackup: () -> Unit,
     onHome: () -> Unit,
     onRetry: () -> Unit,
     onWebViewReady: (WebView?) -> Unit,
@@ -603,6 +698,7 @@ private fun LiveContent(
                 onRemoveChannel = onRemoveChannel,
                 onRestoreBundledChannels = onRestoreBundledChannels,
                 onCheckUpdate = onCheckUpdate,
+                onOpenDavBackup = onOpenDavBackup,
                 onHome = onHome,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
@@ -621,6 +717,7 @@ private fun LiveContent(
                 onRemoveChannel = onRemoveChannel,
                 onRestoreBundledChannels = onRestoreBundledChannels,
                 onCheckUpdate = onCheckUpdate,
+                onOpenDavBackup = onOpenDavBackup,
                 onHome = onHome,
                 modifier = Modifier
                     .align(Alignment.BottomStart)
@@ -867,6 +964,7 @@ private fun ChannelSidebar(
     onRemoveChannel: (LiveChannel) -> Unit,
     onRestoreBundledChannels: () -> Unit,
     onCheckUpdate: () -> Unit,
+    onOpenDavBackup: () -> Unit,
     onHome: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -931,12 +1029,17 @@ private fun ChannelSidebar(
                         if (!checkingUpdate) onCheckUpdate()
                     }
                 )
-                Text(
-                    text = "当前 v${BuildConfig.VERSION_NAME}",
-                    color = Muted,
-                    fontSize = 12.sp
+                FocusButton(
+                    text = "DAV 备份",
+                    onClick = onOpenDavBackup
                 )
             }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "当前 v${BuildConfig.VERSION_NAME}",
+                color = Muted,
+                fontSize = 12.sp
+            )
         }
 
         LazyRow(
@@ -1155,10 +1258,12 @@ private fun DividerLine(modifier: Modifier = Modifier) {
 private fun AddChannelDialog(
     draft: ChannelDraft,
     onDismiss: () -> Unit,
-    onSave: (name: String, groupName: String) -> Unit
+    onSave: (name: String, groupName: String, normalizedUrl: String) -> Unit
 ) {
     var name by remember(draft.url) { mutableStateOf(draft.name) }
     var groupName by remember(draft.url) { mutableStateOf(draft.groupName) }
+    var urlText by remember(draft.url) { mutableStateOf(draft.url) }
+    var urlError by remember(draft.url) { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1192,17 +1297,35 @@ private fun AddChannelDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Text(
-                    text = draft.url,
-                    color = Muted,
-                    fontSize = 11.sp,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis
+                OutlinedTextField(
+                    value = urlText,
+                    onValueChange = {
+                        urlText = it
+                        urlError = null
+                    },
+                    label = { Text("播放地址（可修正）") },
+                    supportingText = {
+                        Text(
+                            urlError ?: "支持 youtube.com、m.youtube.com、youtu.be 或 @账号/live"
+                        )
+                    },
+                    isError = urlError != null,
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSave(name, groupName) }) {
+            TextButton(
+                onClick = {
+                    val normalizedUrl = normalizeSavedChannelUrl(urlText)
+                    if (normalizedUrl == null) {
+                        urlError = "请输入有效的 YouTube 播放地址"
+                    } else {
+                        urlError = null
+                        onSave(name, groupName, normalizedUrl)
+                    }
+                }
+            ) {
                 Text("保存")
             }
         },
@@ -1541,6 +1664,17 @@ private const val CAPTURE_PAGE_SCRIPT = """
     var channelPattern = /^https:\/\/(?:www|m)\.youtube\.com\/(channel\/UC[\w-]+|@[^/?#]+)/;
     var channel = "";
     var channelTitle = "";
+    var pagePath = location.pathname || "";
+    if (pagePath === "/watch" || pagePath.indexOf("/shorts/") === 0) {
+      try {
+        var playerResponse = window.ytInitialPlayerResponse;
+        if (playerResponse && playerResponse.videoDetails) {
+          var ownerId = playerResponse.videoDetails.channelId || "";
+          if (ownerId) channel = "https://www.youtube.com/channel/" + ownerId;
+          channelTitle = playerResponse.videoDetails.author || "";
+        }
+      } catch (error) {}
+    }
     var preferred = [
       'ytd-video-owner-renderer a[href]',
       '.slim-video-information-channel-video-owner a[href]',
@@ -1551,13 +1685,15 @@ private const val CAPTURE_PAGE_SCRIPT = """
       'a.yt-core-attributed-string__link[href*="/channel/"]',
       'a.yt-core-attributed-string__link[href*="/@"]'
     ];
-    for (var p = 0; p < preferred.length && !channel; p++) {
+    for (var p = 0; p < preferred.length && (!channel || !channelTitle); p++) {
       var preferredLink = document.querySelector(preferred[p]);
       if (preferredLink && preferredLink.href) {
         var preferredMatch = preferredLink.href.match(channelPattern);
         if (preferredMatch) {
-          channel = "https://www.youtube.com/" + preferredMatch[1];
-          channelTitle = (preferredLink.innerText || preferredLink.textContent || "").trim();
+          if (!channel) channel = "https://www.youtube.com/" + preferredMatch[1];
+          if (!channelTitle) {
+            channelTitle = (preferredLink.innerText || preferredLink.textContent || "").trim();
+          }
         }
       }
     }
@@ -1568,7 +1704,9 @@ private const val CAPTURE_PAGE_SCRIPT = """
         var match = href.match(channelPattern);
         if (match) {
           channel = "https://www.youtube.com/" + match[1];
-          channelTitle = (links[i].innerText || links[i].textContent || "").trim();
+          if (!channelTitle) {
+            channelTitle = (links[i].innerText || links[i].textContent || "").trim();
+          }
           break;
         }
       }

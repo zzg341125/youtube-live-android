@@ -119,7 +119,6 @@ fun resolveSavableChannelUrl(
     val path = current.path.orEmpty().trimEnd('/')
 
     if (path == "/watch") {
-        normalizeChannelLiveUrl(pageChannelUrl)?.let { return it }
         val videoId = queryParam(current, "v")
             ?: canonicalUrl?.let { runCatching { URI(it) }.getOrNull() }
                 ?.let { queryParam(it, "v") }
@@ -140,6 +139,41 @@ fun resolveSavableChannelUrl(
             ?.let { "https://www.youtube.com/live/$it" }
     }
     return null
+}
+
+fun normalizeSavedChannelUrl(rawUrl: String): String? {
+    var value = rawUrl.trim()
+    if (value.isEmpty()) return null
+    if (value.startsWith("@")) {
+        value = "https://www.youtube.com/$value"
+    } else if (value.startsWith("/")) {
+        value = "https://www.youtube.com$value"
+    }
+    val lower = value.lowercase()
+    val youtubePrefixes = listOf(
+        "https://www.youtube.com/",
+        "http://www.youtube.com/",
+        "https://youtube.com/",
+        "http://youtube.com/",
+        "https://m.youtube.com/",
+        "http://m.youtube.com/"
+    )
+    val youtubePrefix = youtubePrefixes.firstOrNull { lower.startsWith(it) }
+    if (youtubePrefix != null) {
+        val rest = value.substring(youtubePrefix.length)
+        if (rest.isBlank() || rest.any { it.isWhitespace() }) return null
+        return "https://www.youtube.com/$rest"
+    }
+    val shortPrefix = listOf(
+        "https://youtu.be/",
+        "http://youtu.be/"
+    ).firstOrNull { lower.startsWith(it) } ?: return null
+    val videoId = value.substring(shortPrefix.length)
+        .substringBefore('?')
+        .substringBefore('/')
+        .trim()
+    if (videoId.isEmpty() || videoId.any { it.isWhitespace() }) return null
+    return "https://www.youtube.com/watch?v=$videoId"
 }
 
 fun cleanYoutubeTitle(rawTitle: String): String {
