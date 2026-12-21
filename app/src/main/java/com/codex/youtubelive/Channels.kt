@@ -12,56 +12,8 @@ data class LiveChannel(
     val url: String
 )
 
-val BUNDLED_CHANNELS = listOf(
-    LiveChannel(
-        id = "cti-news",
-        name = "台湾·中天新聞 24H直播",
-        groupName = "台湾",
-        url = "https://www.youtube.com/watch?v=vr3XyVCR4T0"
-    ),
-    LiveChannel(
-        id = "pts-news",
-        name = "台湾·公視新聞 24小時",
-        groupName = "台湾",
-        url = "https://www.youtube.com/watch?v=hg4nYb3jE9A"
-    ),
-    LiveChannel(
-        id = "global-news",
-        name = "寰宇新聞24小時線上直播",
-        groupName = "台湾",
-        url = "https://www.youtube.com/channel/UCp2f7tGJGN6R9Muxipem8Nw/live"
-    ),
-    LiveChannel(
-        id = "ettoday-news",
-        name = "台湾·東森新聞 24小時",
-        groupName = "台湾",
-        url = "https://www.youtube.com/watch?v=V1p33hqPrUk"
-    ),
-    LiveChannel(
-        id = "tvbs-news",
-        name = "台湾·TVBS新聞",
-        groupName = "台湾",
-        url = "https://www.youtube.com/watch?v=m_dhMSvUCIc"
-    ),
-    LiveChannel(
-        id = "cts-news",
-        name = "台湾·華視新聞 CH52",
-        groupName = "台湾",
-        url = "https://www.youtube.com/watch?v=wM0g8EoUZ_E"
-    ),
-    LiveChannel(
-        id = "tvb-news",
-        name = "香港·無綫新聞 TVB News",
-        groupName = "香港",
-        url = "https://www.youtube.com/channel/UCD2SNRlEjxJODlwaKx-BoRw/live"
-    ),
-    LiveChannel(
-        id = "rthk",
-        name = "香港·香港電台 RTHK",
-        groupName = "香港",
-        url = "https://www.youtube.com/channel/UC6of7UYhctnYmqABjUqzuxw/live"
-    )
-)
+// 不再内置频道；用户通过顶部“YouTube 首页”搜索后自行添加。
+val BUNDLED_CHANNELS: List<LiveChannel> = emptyList()
 
 fun playbackUrl(rawUrl: String): String {
     val uri = runCatching { URI(rawUrl) }.getOrNull() ?: return rawUrl

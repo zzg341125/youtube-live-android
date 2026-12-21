@@ -66,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -268,18 +269,6 @@ fun YoutubeLiveApp() {
         }
         Toast.makeText(context, "已从播放列表移除", Toast.LENGTH_SHORT).show()
     }
-    val restoreBundledChannels: () -> Unit = {
-        val bundledIds = BUNDLED_CHANNELS.map { it.id }.toSet()
-        val bundledUrls = BUNDLED_CHANNELS.map { it.url }.toSet()
-        val cleanedSaved = savedChannels.filterNot {
-            it.id in bundledIds || it.url in bundledUrls
-        }
-        savedChannels = cleanedSaved
-        hiddenBundledIds = emptySet()
-        channelStore.save(cleanedSaved)
-        channelStore.saveHiddenBundledIds(emptySet())
-        Toast.makeText(context, "已恢复内置频道", Toast.LENGTH_SHORT).show()
-    }
     val checkForUpdates: (Boolean) -> Unit = check@{ silent ->
         if (checkingUpdate) return@check
         checkingUpdate = true
@@ -468,15 +457,11 @@ fun YoutubeLiveApp() {
                 loadError = loadError,
                 webFullscreenHost = webFullscreenHost,
                 channels = allChannels,
-                savedChannels = savedChannels,
-                hiddenBundledCount = hiddenBundledIds.size,
                 checkingUpdate = checkingUpdate,
                 onSelectChannel = selectChannel,
                 onRemoveChannel = removeChannel,
-                onRestoreBundledChannels = restoreBundledChannels,
                 onCheckUpdate = { checkForUpdates(false) },
                 onOpenDavBackup = { showDavBackup = true },
-                onHome = openHome,
                 onRetry = retryTarget,
                 onWebViewReady = { webViewRef = it },
                 onCanGoBackChange = { canGoBack = it },
@@ -638,15 +623,11 @@ private fun LiveContent(
     loadError: String?,
     webFullscreenHost: WebFullscreenHost,
     channels: List<LiveChannel>,
-    savedChannels: List<LiveChannel>,
-    hiddenBundledCount: Int,
     checkingUpdate: Boolean,
     onSelectChannel: (LiveChannel) -> Unit,
     onRemoveChannel: (LiveChannel) -> Unit,
-    onRestoreBundledChannels: () -> Unit,
     onCheckUpdate: () -> Unit,
     onOpenDavBackup: () -> Unit,
-    onHome: () -> Unit,
     onRetry: () -> Unit,
     onWebViewReady: (WebView?) -> Unit,
     onCanGoBackChange: (Boolean) -> Unit,
@@ -695,17 +676,13 @@ private fun LiveContent(
         if (wide) {
             ChannelSidebar(
                 channels = channels,
-                savedChannels = savedChannels,
-                hiddenBundledCount = hiddenBundledCount,
                 checkingUpdate = checkingUpdate,
                 selectedChannelId = selectedChannelId,
                 showingHome = showingHome,
                 onSelectChannel = onSelectChannel,
                 onRemoveChannel = onRemoveChannel,
-                onRestoreBundledChannels = onRestoreBundledChannels,
                 onCheckUpdate = onCheckUpdate,
                 onOpenDavBackup = onOpenDavBackup,
-                onHome = onHome,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .width(sidebarWidth)
@@ -714,17 +691,13 @@ private fun LiveContent(
         } else {
             ChannelSidebar(
                 channels = channels,
-                savedChannels = savedChannels,
-                hiddenBundledCount = hiddenBundledCount,
                 checkingUpdate = checkingUpdate,
                 selectedChannelId = selectedChannelId,
                 showingHome = showingHome,
                 onSelectChannel = onSelectChannel,
                 onRemoveChannel = onRemoveChannel,
-                onRestoreBundledChannels = onRestoreBundledChannels,
                 onCheckUpdate = onCheckUpdate,
                 onOpenDavBackup = onOpenDavBackup,
-                onHome = onHome,
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .fillMaxSize()
@@ -752,7 +725,9 @@ private fun PlayerSurface(
     modifier: Modifier = Modifier
 ) {
     Box(
-        modifier = modifier.background(Color.Black)
+        modifier = modifier
+            .clipToBounds()
+            .background(Color.Black)
     ) {
         SiteWebView(
             targetUrl = targetUrl,
@@ -772,7 +747,7 @@ private fun PlayerSurface(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(26.dp)
+                    .height(42.dp)
                     .background(Color.Black)
             )
         }
@@ -972,17 +947,13 @@ private fun SiteWebView(
 @Composable
 private fun ChannelSidebar(
     channels: List<LiveChannel>,
-    savedChannels: List<LiveChannel>,
-    hiddenBundledCount: Int,
     checkingUpdate: Boolean,
     selectedChannelId: String,
     showingHome: Boolean,
     onSelectChannel: (LiveChannel) -> Unit,
     onRemoveChannel: (LiveChannel) -> Unit,
-    onRestoreBundledChannels: () -> Unit,
     onCheckUpdate: () -> Unit,
     onOpenDavBackup: () -> Unit,
-    onHome: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val groups = remember(channels) {
@@ -992,18 +963,11 @@ private fun ChannelSidebar(
     LaunchedEffect(groups) {
         if (selectedGroup !in groups) selectedGroup = "全部"
     }
-    val savedFiltered = remember(savedChannels, selectedGroup) {
+    val filtered = remember(channels, selectedGroup) {
         if (selectedGroup == "全部") {
-            savedChannels
+            channels
         } else {
-            savedChannels.filter { it.groupName == selectedGroup }
-        }
-    }
-    val savedIds = remember(savedChannels) { savedChannels.map { it.id }.toSet() }
-    val bundledFiltered = remember(channels, savedIds, selectedGroup) {
-        channels.filter { channel ->
-            channel.id !in savedIds &&
-                (selectedGroup == "全部" || channel.groupName == selectedGroup)
+            channels.filter { it.groupName == selectedGroup }
         }
     }
 
@@ -1022,28 +986,23 @@ private fun ChannelSidebar(
                     selected = selectedGroup == group
                 )
             }
+            item(key = "action-update") {
+                FocusButton(
+                    text = if (checkingUpdate) "检查中…" else "检查更新",
+                    onClick = {
+                        if (!checkingUpdate) onCheckUpdate()
+                    }
+                )
+            }
+            item(key = "action-dav") {
+                FocusButton(
+                    text = "DAV 备份",
+                    onClick = onOpenDavBackup
+                )
+            }
         }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            FocusButton(
-                text = if (checkingUpdate) "检查中…" else "检查更新",
-                onClick = {
-                    if (!checkingUpdate) onCheckUpdate()
-                }
-            )
-            FocusButton(
-                text = "DAV 备份",
-                onClick = onOpenDavBackup
-            )
-        }
-
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(2.dp))
         DividerLine()
 
         LazyColumn(
@@ -1053,41 +1012,24 @@ private fun ChannelSidebar(
             contentPadding = PaddingValues(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            item(key = "youtube-home") {
-                SiteRow(
-                    title = "YouTube 首页 / 搜索",
-                    badge = "官网",
-                    selected = showingHome,
-                    onClick = onHome
-                )
-            }
-            if (hiddenBundledCount > 0) {
-                item(key = "restore-bundled") {
-                    FocusButton(
-                        text = "恢复内置频道（$hiddenBundledCount）",
-                        onClick = onRestoreBundledChannels
+            if (filtered.isEmpty()) {
+                item(key = "empty-playlist") {
+                    Text(
+                        text = "还没有频道，请点顶部“YouTube 首页”搜索后添加",
+                        color = Muted,
+                        fontSize = 12.sp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(PanelRaised)
+                            .padding(16.dp)
                     )
                 }
-            }
-            if (savedFiltered.isNotEmpty()) {
+            } else {
                 item(key = "saved-heading") {
                     SectionLabel("我的播放列表")
                 }
-                items(savedFiltered, key = { "saved-${it.id}" }) { channel ->
-                    SiteRow(
-                        title = channel.name,
-                        badge = channel.groupName,
-                        selected = !showingHome && channel.id == selectedChannelId,
-                        onClick = { onSelectChannel(channel) },
-                        onDelete = { onRemoveChannel(channel) }
-                    )
-                }
-            }
-            if (bundledFiltered.isNotEmpty()) {
-                item(key = "bundled-heading") {
-                    SectionLabel("内置频道")
-                }
-                items(bundledFiltered, key = { "bundled-${it.id}" }) { channel ->
+                items(filtered, key = { it.id }) { channel ->
                     SiteRow(
                         title = channel.name,
                         badge = channel.groupName,
@@ -1459,8 +1401,21 @@ private fun applyPlaybackEnhancements(view: WebView?, url: String?) {
     if (view != null && !url.isNullOrBlank() && isYoutubePlaybackPage(url)) {
         view.evaluateJavascript(FORCE_UNMUTE_SCRIPT, null)
         view.evaluateJavascript(PREFER_1080P_SCRIPT, null)
+        view.evaluateJavascript(HIDE_YOUTUBE_METADATA_SCRIPT, null)
     }
 }
+
+private const val HIDE_YOUTUBE_METADATA_SCRIPT = """
+(function () {
+  var style = document.getElementById('yt-live-hide-meta-style');
+  if (!style) {
+    style = document.createElement('style');
+    style.id = 'yt-live-hide-meta-style';
+    (document.head || document.documentElement).appendChild(style);
+  }
+  style.textContent = 'ytm-slim-video-metadata-section-renderer,.slim-video-metadata-section,.slim-video-information-title,ytd-watch-metadata{display:none !important;}';
+})()
+"""
 
 private const val FORCE_UNMUTE_SCRIPT = """
 (function () {

@@ -1,6 +1,5 @@
 package com.codex.youtubelive
 
-import java.net.URI
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -9,15 +8,8 @@ import org.junit.Test
 
 class ChannelsTest {
     @Test
-    fun bundledChannelsUseOfficialYoutubeHttpsUrlsOnly() {
-        assertTrue(BUNDLED_CHANNELS.isNotEmpty())
-        BUNDLED_CHANNELS.forEach { channel ->
-            val uri = URI(channel.url)
-            assertEquals("https", uri.scheme)
-            assertTrue(uri.host == "www.youtube.com" || uri.host == "youtube.com")
-            assertFalse(channel.url.contains("192.168."))
-            assertFalse(channel.url.contains(":3010"))
-        }
+    fun bundledChannelsHaveBeenRemoved() {
+        assertTrue(BUNDLED_CHANNELS.isEmpty())
     }
 
     @Test
@@ -34,14 +26,32 @@ class ChannelsTest {
 
     @Test
     fun recognisesChannelAndHomePagesAfterInAppNavigation() {
+        val sampleChannels = listOf(
+            LiveChannel(
+                id = "cti-news",
+                name = "中天",
+                groupName = "台湾",
+                url = "https://www.youtube.com/watch?v=vr3XyVCR4T0"
+            ),
+            LiveChannel(
+                id = "global-news",
+                name = "寰宇",
+                groupName = "台湾",
+                url = "https://www.youtube.com/channel/UCp2f7tGJGN6R9Muxipem8Nw/live"
+            )
+        )
         assertEquals(
             "cti-news",
-            findMatchingChannel("https://m.youtube.com/watch?v=vr3XyVCR4T0&t=10")?.id
+            findMatchingChannel(
+                "https://m.youtube.com/watch?v=vr3XyVCR4T0&t=10",
+                sampleChannels
+            )?.id
         )
         assertEquals(
             "global-news",
             findMatchingChannel(
-                "https://www.youtube.com/channel/UCp2f7tGJGN6R9Muxipem8Nw/live"
+                "https://www.youtube.com/channel/UCp2f7tGJGN6R9Muxipem8Nw/live",
+                sampleChannels
             )?.id
         )
         assertTrue(isYoutubeHomePage("https://m.youtube.com/"))
