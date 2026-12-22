@@ -1560,7 +1560,7 @@ private const val HIDE_YOUTUBE_METADATA_SCRIPT = """
     style.id = 'yt-live-hide-meta-style';
     (document.head || document.documentElement).appendChild(style);
   }
-  style.textContent = 'ytm-slim-video-metadata-section-renderer,.slim-video-metadata-section,.slim-video-information-title,ytd-watch-metadata{display:none !important;}#movie_player video.html5-main-video,#movie_player video.video-stream{object-fit:cover !important;object-position:center center !important;transform:scale(1.32) !important;transform-origin:center center !important;}';
+  style.textContent = 'ytm-slim-video-metadata-section-renderer,.slim-video-metadata-section,.slim-video-information-title,ytd-watch-metadata{display:none !important;}#movie_player video.html5-main-video,#movie_player video.video-stream{object-fit:cover !important;object-position:center center !important;}';
 })()
 """
 

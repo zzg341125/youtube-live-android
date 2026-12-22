@@ -25,14 +25,14 @@
 - 恢复时通过 WebDAV `PROPFIND` 列出服务器历史备份，可先刷新列表、选择具体文件、查看备份时间和数量摘要，再确认覆盖恢复；旧版备份仍按兼容规则恢复。
 - 修正“添加当前频道”：观看普通直播视频时保存精确的 `watch?v=...` 地址，频道页才保存频道 `/live` 入口；添加弹窗中的播放地址可编辑并会自动规范化为 `www.youtube.com`。
 - 界面精简：移除侧栏“直播频道”标题、说明文字和版本号行；“全部、我的频道、台湾、香港、检查更新、DAV 备份”放在同一可横向滚动行；隐藏页面元数据样式，避免标题文字露出。
-- YouTube 画面使用 1.8.0 已验证的播放器容器布局，仅对主视频设置 `object-fit: cover` 与居中的 1.32 倍画面缩放，不修改视频元素尺寸、位置、播放器或网页结构，用于裁掉源视频自带的四周黑边。
+- YouTube 画面恢复 1.9.2 的稳定显示逻辑：使用 1.8.0 已验证的播放器容器布局，仅对主视频设置 `object-fit: cover`，不修改视频元素尺寸、位置、播放器或网页结构。
 - 央视频道使用央视网官方直播页，播放器固定到画面顶部并铺满播放区域，直接覆盖页面顶部导航栏。
 
 ## 在线更新与发布
 
 - GitHub 仓库：`https://github.com/zzg341125/youtube-live-android`
 - 更新检查接口：`https://api.github.com/repos/zzg341125/youtube-live-android/releases/latest`
-- Release 资源需要包含一个非 `debug` 的 `.apk` 文件，例如 `youtube-live-1.9.3-release.apk`。
+- Release 资源需要包含一个非 `debug` 的 `.apk` 文件，例如 `youtube-live-1.9.4-release.apk`。
 - 在线升级要求新旧 APK 使用同一签名证书；发布包必须继续用同一把签名密钥构建，否则系统会拒绝覆盖安装。
 - Android 8+ 首次升级需要允许本应用安装未知应用。
 - WebDAV 备份文件命名格式：`youtube-live-backup-yyyyMMdd-HHmmss-SSS-随机6位.json`；新版备份内容包含完整频道列表、导出时间和应用版本，并附带旧版可识别的兼容字段。
@@ -55,7 +55,7 @@ $env:GRADLE_RO_DEP_CACHE = 'C:\Users\Administrator\.gradle\caches'
 .\gradlew.bat --no-daemon testDebugUnitTest lintDebug assembleDebug assembleRelease
 ```
 
-交付 APK：`dist/youtube-live-1.9.3-release.apk`。
+交付 APK：`dist/youtube-live-1.9.4-release.apk`。
 
 ## 技术栈
 
