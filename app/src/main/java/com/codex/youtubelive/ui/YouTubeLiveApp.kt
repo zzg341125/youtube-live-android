@@ -102,11 +102,13 @@ import com.codex.youtubelive.isYoutubeHomePage
 import com.codex.youtubelive.isYoutubePlaybackPage
 import com.codex.youtubelive.isCctvHost
 import com.codex.youtubelive.isCctvPage
+import com.codex.youtubelive.isYangshipinUrl
 import com.codex.youtubelive.normalizeSavedChannelUrl
 import com.codex.youtubelive.orderedChannelGroups
 import com.codex.youtubelive.playlistSignature
 import com.codex.youtubelive.playbackUrl
 import com.codex.youtubelive.reorderChannelList
+import com.codex.youtubelive.removeYangshipinChannels
 import com.codex.youtubelive.resolveSavableChannelUrl
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -137,6 +139,14 @@ fun YoutubeLiveApp() {
     val davConfigStore = remember(context) { DavConfigStore(context) }
     val seededChannels = remember {
         var loaded = channelStore.load()
+        if (!channelStore.isYangshipinChannelsRemoved()) {
+            val cleaned = removeYangshipinChannels(loaded)
+            if (cleaned != loaded) {
+                loaded = cleaned
+                channelStore.save(loaded)
+            }
+            channelStore.markYangshipinChannelsRemoved()
+        }
         if (!channelStore.isCctvChannelsSeeded()) {
             val existingIds = loaded.map { it.id }.toSet()
             val existingUrls = loaded.map { it.url }.toSet()
@@ -1536,7 +1546,7 @@ private fun applyPlaybackEnhancements(view: WebView?, url: String?) {
         view.evaluateJavascript(FORCE_UNMUTE_SCRIPT, null)
         view.evaluateJavascript(PREFER_1080P_SCRIPT, null)
         view.evaluateJavascript(HIDE_YOUTUBE_METADATA_SCRIPT, null)
-    } else if (isCctvPage(url)) {
+    } else if (isCctvPage(url) && !isYangshipinUrl(url)) {
         view.evaluateJavascript(FORCE_UNMUTE_SCRIPT, null)
         view.evaluateJavascript(FIT_LIVE_VIDEO_SCRIPT, null)
     }
@@ -1550,7 +1560,7 @@ private const val HIDE_YOUTUBE_METADATA_SCRIPT = """
     style.id = 'yt-live-hide-meta-style';
     (document.head || document.documentElement).appendChild(style);
   }
-  style.textContent = 'ytm-slim-video-metadata-section-renderer,.slim-video-metadata-section,.slim-video-information-title,ytd-watch-metadata{display:none !important;}#movie_player video.html5-main-video,#movie_player video.video-stream,.html5-video-player video.html5-main-video{position:absolute !important;left:0 !important;top:0 !important;width:100% !important;height:100% !important;max-width:none !important;max-height:none !important;object-fit:cover !important;object-position:center center !important;}';
+  style.textContent = 'ytm-slim-video-metadata-section-renderer,.slim-video-metadata-section,.slim-video-information-title,ytd-watch-metadata{display:none !important;}#movie_player video.html5-main-video,#movie_player video.video-stream{object-fit:cover !important;object-position:center center !important;}';
 })()
 """
 

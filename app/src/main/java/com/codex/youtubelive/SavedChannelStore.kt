@@ -68,9 +68,18 @@ class SavedChannelStore(context: Context) {
         prefs.edit().putBoolean(KEY_CCTV_CHANNELS_SEEDED, true).apply()
     }
 
+    fun isYangshipinChannelsRemoved(): Boolean {
+        return prefs.getBoolean(KEY_YANGSHIPIN_CHANNELS_REMOVED, false)
+    }
+
+    fun markYangshipinChannelsRemoved() {
+        prefs.edit().putBoolean(KEY_YANGSHIPIN_CHANNELS_REMOVED, true).apply()
+    }
+
     private companion object {
         const val KEY_CHANNELS = "saved_channels"
         const val KEY_HIDDEN_BUNDLED = "hidden_bundled_channels"
         const val KEY_CCTV_CHANNELS_SEEDED = "cctv_channels_seeded_v3"
+        const val KEY_YANGSHIPIN_CHANNELS_REMOVED = "yangshipin_channels_removed_v1"
     }
 }
