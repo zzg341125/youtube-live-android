@@ -60,8 +60,17 @@ class SavedChannelStore(context: Context) {
         prefs.edit().putStringSet(KEY_HIDDEN_BUNDLED, ids.toSet()).apply()
     }
 
+    fun isCctvChannelsSeeded(): Boolean {
+        return prefs.getBoolean(KEY_CCTV_CHANNELS_SEEDED, false)
+    }
+
+    fun markCctvChannelsSeeded() {
+        prefs.edit().putBoolean(KEY_CCTV_CHANNELS_SEEDED, true).apply()
+    }
+
     private companion object {
         const val KEY_CHANNELS = "saved_channels"
         const val KEY_HIDDEN_BUNDLED = "hidden_bundled_channels"
+        const val KEY_CCTV_CHANNELS_SEEDED = "cctv_channels_seeded_v3"
     }
 }

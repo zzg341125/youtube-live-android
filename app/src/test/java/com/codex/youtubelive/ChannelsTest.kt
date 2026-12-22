@@ -13,6 +13,71 @@ class ChannelsTest {
     }
 
     @Test
+    fun reordersChannelsWithoutChangingOtherItems() {
+        val first = LiveChannel("a", "A", "G", "https://www.youtube.com/watch?v=a")
+        val second = LiveChannel("b", "B", "G", "https://www.youtube.com/watch?v=b")
+        val third = LiveChannel("c", "C", "G", "https://www.youtube.com/watch?v=c")
+        val original = listOf(first, second, third)
+        assertEquals(
+            listOf(second, first, third),
+            reorderChannelList(original, "a", "b", afterNeighbor = true)
+        )
+        assertEquals(
+            listOf(first, third, second),
+            reorderChannelList(original, "c", "b", afterNeighbor = false)
+        )
+        assertEquals(original, reorderChannelList(original, "a", "missing", true))
+    }
+
+    @Test
+    fun acceptsAllCctvLivePagesAndNormalizesTheirUrls() {
+        val cctv1 = CCTV_LIVE_CHANNELS.first { it.id == "cctv-1" }
+        assertEquals(20, CCTV_LIVE_CHANNELS.size)
+        assertEquals(48, YANGSHIPIN_EXTRA_CHANNELS.size)
+        assertEquals(68, SEEDED_USER_CHANNELS.size)
+        assertTrue(CCTV_LIVE_CHANNELS.all { it.groupName == "央视" })
+        assertTrue(CCTV_LIVE_CHANNELS.all { isCctvPage(it.url) })
+        assertEquals(22, YANGSHIPIN_EXTRA_CHANNELS.count { it.groupName == "央视" })
+        assertEquals(26, YANGSHIPIN_EXTRA_CHANNELS.count { it.groupName == "卫视" })
+        assertTrue(YANGSHIPIN_EXTRA_CHANNELS.all { isCctvPage(it.url) })
+        assertFalse(isCctvPage("https://www.youtube.com/watch?v=vr3XyVCR4T0"))
+        assertTrue(isCctvPage(cctv1.url))
+        val yangshipin = YANGSHIPIN_EXTRA_CHANNELS.first { it.id == "yangshipin-bj-satellite" }
+        assertTrue(isCctvPage(yangshipin.url))
+        assertEquals(
+            yangshipin.url,
+            normalizeSavedChannelUrl(yangshipin.url)
+        )
+        assertEquals(
+            cctv1.url,
+            normalizeSavedChannelUrl(cctv1.url)
+        )
+        assertEquals(
+            "https://tv.cctv.com/live/cctv1/",
+            resolveSavableChannelUrl(
+                currentUrl = "https://tv.cctv.com/live/cctv1/",
+                canonicalUrl = "https://tv.cctv.com/live/cctv1/",
+                pageChannelUrl = null
+            )
+        )
+    }
+
+    @Test
+    fun ordersKnownGroupsWithCctvImmediatelyAfterHongKong() {
+        val sample = listOf(
+            LiveChannel("my", "Mine", "我的频道", "https://www.youtube.com/watch?v=a"),
+            LiveChannel("tw", "台湾台", "台湾", "https://www.youtube.com/watch?v=b"),
+            LiveChannel("hk", "香港台", "香港", "https://www.youtube.com/watch?v=c"),
+            CCTV_LIVE_CHANNELS.first(),
+            YANGSHIPIN_EXTRA_CHANNELS.first { it.groupName == "卫视" }
+        )
+        assertEquals(
+            listOf("全部", "我的频道", "台湾", "香港", "央视", "卫视"),
+            orderedChannelGroups(sample)
+        )
+    }
+
+    @Test
     fun watchUrlAddsAutoplayWithoutChangingLiveChannelUrl() {
         assertEquals(
             "https://www.youtube.com/watch?v=vr3XyVCR4T0&autoplay=1",

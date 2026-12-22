@@ -45,6 +45,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -81,6 +82,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import com.codex.youtubelive.BUNDLED_CHANNELS
 import com.codex.youtubelive.BuildConfig
+import com.codex.youtubelive.SEEDED_USER_CHANNELS
 import com.codex.youtubelive.DavBackupManager
 import com.codex.youtubelive.DavConfig
 import com.codex.youtubelive.DavConfigStore
@@ -98,9 +100,13 @@ import com.codex.youtubelive.cleanYoutubeTitle
 import com.codex.youtubelive.findMatchingChannel
 import com.codex.youtubelive.isYoutubeHomePage
 import com.codex.youtubelive.isYoutubePlaybackPage
+import com.codex.youtubelive.isCctvHost
+import com.codex.youtubelive.isCctvPage
 import com.codex.youtubelive.normalizeSavedChannelUrl
+import com.codex.youtubelive.orderedChannelGroups
 import com.codex.youtubelive.playlistSignature
 import com.codex.youtubelive.playbackUrl
+import com.codex.youtubelive.reorderChannelList
 import com.codex.youtubelive.resolveSavableChannelUrl
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -129,7 +135,23 @@ fun YoutubeLiveApp() {
     }
     val channelStore = remember(context) { SavedChannelStore(context) }
     val davConfigStore = remember(context) { DavConfigStore(context) }
-    var savedChannels by remember { mutableStateOf(channelStore.load()) }
+    val seededChannels = remember {
+        var loaded = channelStore.load()
+        if (!channelStore.isCctvChannelsSeeded()) {
+            val existingIds = loaded.map { it.id }.toSet()
+            val existingUrls = loaded.map { it.url }.toSet()
+            val missingCctv = SEEDED_USER_CHANNELS.filterNot {
+                it.id in existingIds || it.url in existingUrls
+            }
+            if (missingCctv.isNotEmpty()) {
+                loaded = loaded + missingCctv
+                channelStore.save(loaded)
+            }
+            channelStore.markCctvChannelsSeeded()
+        }
+        loaded
+    }
+    var savedChannels by remember { mutableStateOf(seededChannels) }
     var hiddenBundledIds by remember { mutableStateOf(channelStore.loadHiddenBundledIds()) }
     var davConfig by remember { mutableStateOf(davConfigStore.load()) }
     var showDavBackup by remember { mutableStateOf(false) }
@@ -162,6 +184,7 @@ fun YoutubeLiveApp() {
     var updateError by remember { mutableStateOf<String?>(null) }
     var pendingDownloadId by remember { mutableStateOf<Long?>(null) }
     var pendingUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
+    var pendingDeleteChannel by remember { mutableStateOf<LiveChannel?>(null) }
     val selectedChannel = allChannels.firstOrNull { it.id == selectedChannelId }
     val targetUrl = if (showingHome || selectedChannel == null) {
         YOUTUBE_HOME_URL
@@ -268,6 +291,21 @@ fun YoutubeLiveApp() {
             loadTargetToken += 1
         }
         Toast.makeText(context, "已从播放列表移除", Toast.LENGTH_SHORT).show()
+    }
+    val requestRemoveChannel: (LiveChannel) -> Unit = { channel ->
+        pendingDeleteChannel = channel
+    }
+    val moveChannel: (String, String, Boolean) -> Unit = { channelId, neighborId, afterNeighbor ->
+        val reordered = reorderChannelList(
+            savedChannels,
+            channelId,
+            neighborId,
+            afterNeighbor
+        )
+        if (reordered != savedChannels) {
+            savedChannels = reordered
+            channelStore.save(reordered)
+        }
     }
     val checkForUpdates: (Boolean) -> Unit = check@{ silent ->
         if (checkingUpdate) return@check
@@ -459,7 +497,8 @@ fun YoutubeLiveApp() {
                 channels = allChannels,
                 checkingUpdate = checkingUpdate,
                 onSelectChannel = selectChannel,
-                onRemoveChannel = removeChannel,
+                onRemoveChannel = requestRemoveChannel,
+                onMoveChannel = moveChannel,
                 onCheckUpdate = { checkForUpdates(false) },
                 onOpenDavBackup = { showDavBackup = true },
                 onRetry = retryTarget,
@@ -556,6 +595,41 @@ fun YoutubeLiveApp() {
             )
         }
     }
+
+    val deleteTarget = pendingDeleteChannel
+    if (deleteTarget != null) {
+        AlertDialog(
+            onDismissRequest = { pendingDeleteChannel = null },
+            title = {
+                Text(
+                    text = "确认删除频道",
+                    color = Ink,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "确定从播放列表删除“${deleteTarget.name}”吗？删除后可通过 DAV 备份恢复。",
+                    color = Muted
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        removeChannel(deleteTarget)
+                        pendingDeleteChannel = null
+                    }
+                ) {
+                    Text("确认删除")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteChannel = null }) {
+                    Text("取消")
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -626,6 +700,7 @@ private fun LiveContent(
     checkingUpdate: Boolean,
     onSelectChannel: (LiveChannel) -> Unit,
     onRemoveChannel: (LiveChannel) -> Unit,
+    onMoveChannel: (String, String, Boolean) -> Unit,
     onCheckUpdate: () -> Unit,
     onOpenDavBackup: () -> Unit,
     onRetry: () -> Unit,
@@ -660,7 +735,6 @@ private fun LiveContent(
             targetUrl = targetUrl,
             loadTargetToken = loadTargetToken,
             reloadToken = reloadToken,
-            compactPlayer = !wide,
             loading = loading,
             error = loadError,
             webFullscreenHost = webFullscreenHost,
@@ -681,6 +755,7 @@ private fun LiveContent(
                 showingHome = showingHome,
                 onSelectChannel = onSelectChannel,
                 onRemoveChannel = onRemoveChannel,
+                onMoveChannel = onMoveChannel,
                 onCheckUpdate = onCheckUpdate,
                 onOpenDavBackup = onOpenDavBackup,
                 modifier = Modifier
@@ -696,6 +771,7 @@ private fun LiveContent(
                 showingHome = showingHome,
                 onSelectChannel = onSelectChannel,
                 onRemoveChannel = onRemoveChannel,
+                onMoveChannel = onMoveChannel,
                 onCheckUpdate = onCheckUpdate,
                 onOpenDavBackup = onOpenDavBackup,
                 modifier = Modifier
@@ -712,7 +788,6 @@ private fun PlayerSurface(
     targetUrl: String,
     loadTargetToken: Int,
     reloadToken: Int,
-    compactPlayer: Boolean,
     loading: Boolean,
     error: String?,
     webFullscreenHost: WebFullscreenHost,
@@ -741,16 +816,6 @@ private fun PlayerSurface(
             onPageNavigated = onPageNavigated,
             modifier = Modifier.fillMaxSize()
         )
-
-        if (compactPlayer) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(42.dp)
-                    .background(Color.Black)
-            )
-        }
 
         Box(modifier = Modifier.fillMaxSize()) {
             if (loading && error == null) {
@@ -952,13 +1017,12 @@ private fun ChannelSidebar(
     showingHome: Boolean,
     onSelectChannel: (LiveChannel) -> Unit,
     onRemoveChannel: (LiveChannel) -> Unit,
+    onMoveChannel: (String, String, Boolean) -> Unit,
     onCheckUpdate: () -> Unit,
     onOpenDavBackup: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val groups = remember(channels) {
-        listOf("全部") + channels.map { it.groupName }.distinct()
-    }
+    val groups = remember(channels) { orderedChannelGroups(channels) }
     var selectedGroup by rememberSaveable { mutableStateOf("全部") }
     LaunchedEffect(groups) {
         if (selectedGroup !in groups) selectedGroup = "全部"
@@ -1029,12 +1093,24 @@ private fun ChannelSidebar(
                 item(key = "saved-heading") {
                     SectionLabel("我的播放列表")
                 }
-                items(filtered, key = { it.id }) { channel ->
+                itemsIndexed(filtered, key = { _, channel -> channel.id }) { index, channel ->
                     SiteRow(
                         title = channel.name,
                         badge = channel.groupName,
                         selected = !showingHome && channel.id == selectedChannelId,
                         onClick = { onSelectChannel(channel) },
+                        canMoveUp = index > 0,
+                        canMoveDown = index < filtered.lastIndex,
+                        onMoveUp = {
+                            if (index > 0) {
+                                onMoveChannel(channel.id, filtered[index - 1].id, false)
+                            }
+                        },
+                        onMoveDown = {
+                            if (index < filtered.lastIndex) {
+                                onMoveChannel(channel.id, filtered[index + 1].id, true)
+                            }
+                        },
                         onDelete = { onRemoveChannel(channel) }
                     )
                 }
@@ -1060,12 +1136,16 @@ private fun SiteRow(
     badge: String,
     selected: Boolean,
     onClick: () -> Unit,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
     onDelete: (() -> Unit)? = null
 ) {
     var focused by remember { mutableStateOf(false) }
-    var deleteFocused by remember { mutableStateOf(false) }
+    var actionFocused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(11.dp)
-    val active = focused || deleteFocused || selected
+    val active = focused || actionFocused || selected
 
     Row(
         modifier = Modifier
@@ -1075,7 +1155,7 @@ private fun SiteRow(
             .border(
                 width = if (active) 2.dp else 1.dp,
                 color = when {
-                    focused || deleteFocused -> Color.White
+                    focused || actionFocused -> Color.White
                     selected -> YoutubeRed
                     else -> PanelLine
                 },
@@ -1115,21 +1195,60 @@ private fun SiteRow(
                 maxLines = 1
             )
         }
+        SiteRowAction(
+            text = "↑",
+            enabled = canMoveUp,
+            onClick = onMoveUp,
+            onFocusChanged = { actionFocused = it }
+        )
+        SiteRowAction(
+            text = "↓",
+            enabled = canMoveDown,
+            onClick = onMoveDown,
+            onFocusChanged = { actionFocused = it }
+        )
         if (onDelete != null) {
-            Box(
-                modifier = Modifier
-                    .onFocusChanged { deleteFocused = it.isFocused }
-                    .clickable(onClick = onDelete)
-                    .padding(horizontal = 12.dp, vertical = 11.dp)
-            ) {
-                Text(
-                    text = "移除",
-                    color = Danger,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
+            SiteRowAction(
+                text = "移除",
+                enabled = true,
+                danger = true,
+                onClick = onDelete,
+                onFocusChanged = { actionFocused = it }
+            )
         }
+    }
+}
+
+@Composable
+private fun SiteRowAction(
+    text: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    danger: Boolean = false,
+    onFocusChanged: (Boolean) -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    Box(
+        modifier = Modifier
+            .onFocusChanged {
+                focused = it.isFocused
+                onFocusChanged(it.isFocused)
+            }
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (focused) Color.White.copy(alpha = 0.12f) else Color.Transparent)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 11.dp)
+    ) {
+        Text(
+            text = text,
+            color = when {
+                !enabled -> Muted.copy(alpha = 0.32f)
+                danger -> Danger
+                else -> Ink
+            },
+            fontSize = if (danger) 12.sp else 16.sp,
+            fontWeight = FontWeight.Bold
+        )
     }
 }
 
@@ -1380,6 +1499,7 @@ private fun isAllowedSiteHost(host: String?): Boolean {
     return normalized == "youtube.com" ||
         normalized.endsWith(".youtube.com") ||
         normalized == "youtu.be" ||
+        isCctvHost(host) ||
         normalized == "google.com" ||
         normalized.endsWith(".google.com") ||
         normalized == "google.com.hk" ||
@@ -1398,9 +1518,13 @@ private fun openExternalUrl(context: Context, url: String) {
 }
 
 private fun applyPlaybackEnhancements(view: WebView?, url: String?) {
-    if (view != null && !url.isNullOrBlank() && isYoutubePlaybackPage(url)) {
-        view.evaluateJavascript(FORCE_UNMUTE_SCRIPT, null)
-        view.evaluateJavascript(PREFER_1080P_SCRIPT, null)
+    if (view != null && !url.isNullOrBlank() &&
+        (isYoutubePlaybackPage(url) || isCctvPage(url))
+    ) {
+        if (isYoutubePlaybackPage(url)) {
+            view.evaluateJavascript(FORCE_UNMUTE_SCRIPT, null)
+            view.evaluateJavascript(PREFER_1080P_SCRIPT, null)
+        }
         view.evaluateJavascript(HIDE_YOUTUBE_METADATA_SCRIPT, null)
     }
 }
@@ -1413,7 +1537,7 @@ private const val HIDE_YOUTUBE_METADATA_SCRIPT = """
     style.id = 'yt-live-hide-meta-style';
     (document.head || document.documentElement).appendChild(style);
   }
-  style.textContent = 'ytm-slim-video-metadata-section-renderer,.slim-video-metadata-section,.slim-video-information-title,ytd-watch-metadata{display:none !important;}';
+  style.textContent = 'ytm-slim-video-metadata-section-renderer,.slim-video-metadata-section,.slim-video-information-title,ytd-watch-metadata{display:none !important;}html,body{overflow-x:hidden !important;margin:0 !important;}#movie_player,.html5-video-player{width:100vw !important;height:100vh !important;}#movie_player .html5-video-container,.html5-video-container{position:absolute !important;inset:0 !important;width:100% !important;height:100% !important;}#movie_player video,video.html5-main-video,video{position:absolute !important;left:0 !important;top:0 !important;width:100% !important;height:100% !important;max-width:none !important;max-height:none !important;object-fit:cover !important;}';
 })()
 """
 
