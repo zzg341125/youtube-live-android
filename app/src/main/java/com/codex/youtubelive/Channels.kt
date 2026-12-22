@@ -171,7 +171,11 @@ fun findMatchingChannel(
             val pageVideoId = queryParam(page, "v")
             targetVideoId != null && targetVideoId == pageVideoId
         } else {
-            target.host == page.host && target.path == page.path
+            val targetPid = queryParam(target, "pid")
+            val pagePid = queryParam(page, "pid")
+            target.host == page.host &&
+                target.path == page.path &&
+                (targetPid == null || targetPid == pagePid)
         }
     }
 }

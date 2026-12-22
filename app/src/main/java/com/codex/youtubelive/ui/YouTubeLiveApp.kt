@@ -735,6 +735,7 @@ private fun LiveContent(
             targetUrl = targetUrl,
             loadTargetToken = loadTargetToken,
             reloadToken = reloadToken,
+            compactPlayer = !wide,
             loading = loading,
             error = loadError,
             webFullscreenHost = webFullscreenHost,
@@ -788,6 +789,7 @@ private fun PlayerSurface(
     targetUrl: String,
     loadTargetToken: Int,
     reloadToken: Int,
+    compactPlayer: Boolean,
     loading: Boolean,
     error: String?,
     webFullscreenHost: WebFullscreenHost,
@@ -816,6 +818,16 @@ private fun PlayerSurface(
             onPageNavigated = onPageNavigated,
             modifier = Modifier.fillMaxSize()
         )
+
+        if (compactPlayer) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(42.dp)
+                    .background(Color.Black)
+            )
+        }
 
         Box(modifier = Modifier.fillMaxSize()) {
             if (loading && error == null) {
@@ -1518,14 +1530,15 @@ private fun openExternalUrl(context: Context, url: String) {
 }
 
 private fun applyPlaybackEnhancements(view: WebView?, url: String?) {
-    if (view != null && !url.isNullOrBlank() &&
-        (isYoutubePlaybackPage(url) || isCctvPage(url))
-    ) {
-        if (isYoutubePlaybackPage(url)) {
-            view.evaluateJavascript(FORCE_UNMUTE_SCRIPT, null)
-            view.evaluateJavascript(PREFER_1080P_SCRIPT, null)
-        }
+    if (view == null || url.isNullOrBlank()) return
+
+    if (isYoutubePlaybackPage(url)) {
+        view.evaluateJavascript(FORCE_UNMUTE_SCRIPT, null)
+        view.evaluateJavascript(PREFER_1080P_SCRIPT, null)
         view.evaluateJavascript(HIDE_YOUTUBE_METADATA_SCRIPT, null)
+    } else if (isCctvPage(url)) {
+        view.evaluateJavascript(FORCE_UNMUTE_SCRIPT, null)
+        view.evaluateJavascript(FIT_LIVE_VIDEO_SCRIPT, null)
     }
 }
 
@@ -1537,7 +1550,27 @@ private const val HIDE_YOUTUBE_METADATA_SCRIPT = """
     style.id = 'yt-live-hide-meta-style';
     (document.head || document.documentElement).appendChild(style);
   }
-  style.textContent = 'ytm-slim-video-metadata-section-renderer,.slim-video-metadata-section,.slim-video-information-title,ytd-watch-metadata{display:none !important;}html,body{overflow-x:hidden !important;margin:0 !important;}#movie_player,.html5-video-player{width:100vw !important;height:100vh !important;}#movie_player .html5-video-container,.html5-video-container{position:absolute !important;inset:0 !important;width:100% !important;height:100% !important;}#movie_player video,video.html5-main-video,video{position:absolute !important;left:0 !important;top:0 !important;width:100% !important;height:100% !important;max-width:none !important;max-height:none !important;object-fit:cover !important;}';
+  style.textContent = 'ytm-slim-video-metadata-section-renderer,.slim-video-metadata-section,.slim-video-information-title,ytd-watch-metadata{display:none !important;}#movie_player video.html5-main-video,#movie_player video.video-stream,.html5-video-player video.html5-main-video{position:absolute !important;left:0 !important;top:0 !important;width:100% !important;height:100% !important;max-width:none !important;max-height:none !important;object-fit:cover !important;object-position:center center !important;}';
+})()
+"""
+
+private const val FIT_LIVE_VIDEO_SCRIPT = """
+(function () {
+  var style = document.getElementById('live-fit-video-style');
+  if (!style) {
+    style = document.createElement('style');
+    style.id = 'live-fit-video-style';
+    (document.head || document.documentElement).appendChild(style);
+  }
+  style.textContent = 'html,body{overflow-x:hidden !important;margin:0 !important;}#movie_player,.html5-video-player{width:100vw !important;height:100vh !important;}#movie_player .html5-video-container,.html5-video-container{position:absolute !important;inset:0 !important;width:100% !important;height:100% !important;}#video{position:fixed !important;left:0 !important;top:0 !important;width:100vw !important;height:100vh !important;z-index:2147483647 !important;background:#000 !important;}#video #player{position:absolute !important;left:0 !important;top:0 !important;width:100% !important;height:100% !important;}#video #h5player_player{width:100% !important;height:100% !important;object-fit:cover !important;}#movie_player video,video.html5-main-video,video{position:absolute !important;left:0 !important;top:0 !important;width:100% !important;height:100% !important;max-width:none !important;max-height:none !important;object-fit:cover !important;}';
+  var cctvVideo = document.getElementById('video');
+  if (cctvVideo) {
+    var layer = cctvVideo;
+    while (layer && layer !== document.body) {
+      layer.style.setProperty('z-index', '2147483647', 'important');
+      layer = layer.parentElement;
+    }
+  }
 })()
 """
 

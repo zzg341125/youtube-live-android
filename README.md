@@ -32,7 +32,7 @@
 
 - GitHub 仓库：`https://github.com/zzg341125/youtube-live-android`
 - 更新检查接口：`https://api.github.com/repos/zzg341125/youtube-live-android/releases/latest`
-- Release 资源需要包含一个非 `debug` 的 `.apk` 文件，例如 `youtube-live-1.9.0-release.apk`。
+- Release 资源需要包含一个非 `debug` 的 `.apk` 文件，例如 `youtube-live-1.9.1-release.apk`。
 - 在线升级要求新旧 APK 使用同一签名证书；发布包必须继续用同一把签名密钥构建，否则系统会拒绝覆盖安装。
 - Android 8+ 首次升级需要允许本应用安装未知应用。
 - WebDAV 备份文件命名格式：`youtube-live-backup-yyyyMMdd-HHmmss-SSS-随机6位.json`；新版备份内容包含完整频道列表、导出时间和应用版本，并附带旧版可识别的兼容字段。
@@ -55,7 +55,7 @@ $env:GRADLE_RO_DEP_CACHE = 'C:\Users\Administrator\.gradle\caches'
 .\gradlew.bat --no-daemon testDebugUnitTest lintDebug assembleDebug assembleRelease
 ```
 
-交付 APK：`dist/youtube-live-1.9.0-release.apk`。
+交付 APK：`dist/youtube-live-1.9.1-release.apk`。
 
 ## 技术栈
 

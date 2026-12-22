@@ -127,6 +127,38 @@ class ChannelsTest {
     }
 
     @Test
+    fun matchesYangshipinChannelsByPid() {
+        val first = YANGSHIPIN_EXTRA_CHANNELS.first()
+        val jiangsu = YANGSHIPIN_EXTRA_CHANNELS.first {
+            it.id == "yangshipin-js-satellite"
+        }
+        val channels = listOf(first, jiangsu)
+
+        assertEquals(
+            jiangsu.id,
+            findMatchingChannel(
+                "https://www.yangshipin.cn/tv/home?pid=600002521",
+                channels
+            )?.id
+        )
+        assertNull(
+            findMatchingChannel(
+                "https://www.yangshipin.cn/tv/home?pid=999999999",
+                channels
+            )
+        )
+    }
+
+    @Test
+    fun everySeededChannelMatchesItsOwnUrl() {
+        assertTrue(
+            SEEDED_USER_CHANNELS.all { channel ->
+                findMatchingChannel(channel.url, SEEDED_USER_CHANNELS)?.id == channel.id
+            }
+        )
+    }
+
+    @Test
     fun resolvesSavableUrlsForLiveVideosAndChannelPages() {
         assertEquals(
             "https://www.youtube.com/watch?v=abc123",
